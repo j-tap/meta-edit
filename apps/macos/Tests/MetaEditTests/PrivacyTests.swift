@@ -787,6 +787,301 @@ final class PrivacyTests {
         #expect(try Data(contentsOf: url) == Data("not a zip".utf8))
     }
 
+    @Test func pdfAnnotationsAndLinksSurviveClearing() async throws {
+        let url = try copy("sample.pdf", as: "annotated.pdf")
+        let document = try #require(PDFDocument(url: url))
+        let page = try #require(document.page(at: 0))
+        let link = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 100, height: 20), forType: .link, withProperties: nil)
+        link.url = URL(string: "https://example.com")
+        page.addAnnotation(link)
+        #expect(document.write(to: url))
+        let item = load(url)
+        item.stageClearAll()
+        try await save(item)
+        #expect(PDFDocument(url: url)?.page(at: 0)?.annotations.contains { $0.url?.absoluteString == "https://example.com" } == true)
+    }
+
+    // MARK: Presets
+
+    private let located = ["-GPSLatitude=55.75", "-GPSLatitudeRef=N", "-GPSLongitude=37.61", "-GPSLongitudeRef=E", "-Make=SecretCam", "-Artist=Private Person", "-Copyright=Keep Copyright"]
+
+    @Test func locationPresetRemovesOnlyTheLocation() async throws {
+        for name in ["sample.jpg", "sample.png", "sample.heic", "sample.tiff"] {
+            let url = try copy(name, as: "located-\(name)")
+            guard try runExifTool(located, url) else { return }
+            let before = try pixels(url)
+            let item = load(url)
+            #expect(item.privacyMarks.contains(.location), "\(name)")
+            #expect(item.coordinates?.latitude == 55.75, "\(name)")
+            try await item.clear(.location, preserveModificationDate: true)
+            let tags = try #require(try exifTags(url))
+            let coordinates = tags.filter { line in ["GPSLatitude", "GPSLongitude", "GPSPosition"].contains { line.contains($0) } }
+            #expect(coordinates.isEmpty, "\(name): \(coordinates)")
+            #expect(tags.contains { $0.contains("SecretCam") }, "\(name) lost the camera")
+            let reread = load(url)
+            #expect(!reread.privacyMarks.contains(.location), "\(name)")
+            #expect(reread.coordinates == nil, "\(name)")
+            #expect(try pixels(url) == before, "\(name)")
+        }
+    }
+
+    /// Devices and tools each store the location of a movie in a different place.
+    @Test(arguments: ["Keys", "ItemList", "UserData"])
+    func locationPresetWorksOnMovies(group: String) async throws {
+        for name in ["sample.mp4", "sample.mov"] {
+            let url = try copy(name, as: "located-\(group)-\(name)")
+            guard try runExifTool(["-\(group):GPSCoordinates=55.75, 37.61", "-Keys:Make=SecretCam", "-Keys:Model=M1"], url) else { return }
+            let tags = try #require(try exifTags(url))
+            guard tags.contains(where: { $0.contains("GPSCoordinates") }) else { continue }
+            let item = load(url)
+            #expect(item.coordinates?.latitude == 55.75, "\(name) \(group): \(item.values[ImageField.gps.key]?.displayText ?? "none")")
+            #expect(item.values[ImageField.camera.key] != nil, "\(name) \(group)")
+            #expect(item.privacyMarks.contains(.location) && item.privacyMarks.contains(.device), "\(name) \(group)")
+            try await item.clear(.location, preserveModificationDate: true)
+            let after = try #require(try exifTags(url))
+            #expect(!after.contains { $0.contains("GPS") }, "\(name) \(group): \(after.filter { $0.contains("GPS") })")
+            #expect(after.contains { $0.contains("SecretCam") }, "\(name) \(group) lost the camera")
+            #expect(after.contains { $0.contains("ImageWidth") }, "\(name) \(group)")
+            #expect(!after.contains { $0.contains("Warning") || $0.contains("Error") }, "\(name) \(group)")
+            #expect(load(url).coordinates == nil, "\(name) \(group)")
+            #expect(!(try Data(contentsOf: url)).contains(Data("+55.75".utf8)), "\(name) \(group)")
+        }
+    }
+
+    @Test func gpsIsCutFromATIFFBlockWithoutTouchingOtherValues() throws {
+        let url = try copy("sample.png", as: "tiff-block.png")
+        guard try runExifTool(["-GPSLatitude=55.75", "-GPSLatitudeRef=N", "-Make=SecretCam"], url) else { return }
+        var container = try #require(ImageContainer(Data(contentsOf: url)))
+        container.removeLocationFromExif()
+        try container.serialized.write(to: url)
+        let tags = try #require(try exifTags(url))
+        #expect(!tags.contains { $0.contains("GPS") })
+        #expect(tags.contains { $0.contains("SecretCam") })
+        #expect(ImageContainer.removingGPS(fromTIFF: Data([1, 2])) == nil)
+    }
+
+    @Test func exceptAuthorKeepsAuthorAndCopyright() async throws {
+        for name in ["sample.jpg", "sample.png", "sample.heic"] {
+            let url = try copy(name, as: "author-\(name)")
+            guard try runExifTool(located + ["-UserComment=hello comment", "-XMP-dc:Title=Secret Title"], url) else { return }
+            let item = load(url)
+            try await item.clear(.exceptAuthorship, preserveModificationDate: true)
+            let reread = load(url)
+            #expect(reread.values[GeneralField.artist.key] == .text("Private Person"), "\(name)")
+            #expect(reread.values[GeneralField.copyright.key] == .text("Keep Copyright"), "\(name)")
+            let tags = try #require(try exifTags(url))
+            let leaked = tags.filter { line in ["SecretCam", "hello comment", "Secret Title", "GPS"].contains { line.contains($0) } }
+            #expect(leaked.isEmpty, "\(name): \(leaked)")
+            #expect(!reread.privacyMarks.contains(.location), "\(name)")
+        }
+        let word = load(try docx())
+        try await word.clear(.exceptAuthorship, preserveModificationDate: true)
+        #expect(word.values[DocumentField.author.key] == .text("Private Person"))
+        #expect(word.values[DocumentField.company.key] == nil)
+        #expect(word.values[DocumentField.title.key] == nil)
+    }
+
+    @Test func signaturePresetKeepsOtherMetadata() async throws {
+        let url = try signedJPEG(comment: "keep me")
+        let setup = load(url)
+        setup.stage(.text("Keep"), for: .general(.title))
+        try await save(setup)
+        let item = load(url)
+        try await item.clear(.signature, preserveModificationDate: true)
+        let reread = load(url)
+        #expect(!reread.hasContentCredentials)
+        #expect(reread.values[.general(.title)] == .text("Keep"))
+        #expect(reread.values[.container("JPEG Comment")] == .text("keep me"))
+    }
+
+    @Test func nothingToClearLeavesAFileAlone() async throws {
+        let url = try copy("sample.jpg", as: "plain.jpg")
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        #expect(!item.hasSomethingToClear(.signature))
+        #expect(!item.hasSomethingToClear(.location))
+        try await item.clear(.signature, preserveModificationDate: true)
+        try await item.clear(.location, preserveModificationDate: true)
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    // MARK: Clean copies
+
+    @Test func aCleanCopyLeavesTheOriginalAlone() async throws {
+        let original = try copy("rich.jpg", as: "holiday.jpg")
+        guard try runExifTool(identifying, original) else { return }
+        let before = try Data(contentsOf: original)
+        let folder = tempDir.appendingPathComponent("out")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let copy = try await CleanCopy.make(of: original, in: folder, preset: .everything)
+        #expect(copy.lastPathComponent == "holiday.jpg")
+        #expect(try Data(contentsOf: original) == before)
+        try expectClean(copy, file: "copy")
+        #expect(!leaks(in: try #require(try exifTags(original))).isEmpty)
+
+        let second = try await CleanCopy.make(of: original, in: folder, preset: .everything)
+        #expect(second.lastPathComponent == "holiday 2.jpg")
+        #expect(FileManager.default.fileExists(atPath: copy.path))
+    }
+
+    @Test func aCopyNextToTheOriginalGetsAMarkedName() async throws {
+        let original = try copy("sample.jpg", as: "photo.jpg")
+        let copy = try await CleanCopy.make(of: original, in: tempDir, preset: .everything)
+        #expect(copy.lastPathComponent == tr("%@ (clean)", "photo") + ".jpg")
+        #expect(FileManager.default.fileExists(atPath: original.path))
+        let report = await AppState.makeCopies(of: [(original, tempDir), (tempDir.appendingPathComponent("missing.jpg"), tempDir)], preset: .everything)
+        #expect(report.done.count == 1)
+        #expect(report.failed.map(\.name) == ["missing.jpg"])
+    }
+
+    @Test func aCopyThatCouldNotBeClearedIsDeleted() async throws {
+        // PNG signature only: the provider opens it, but it cannot be read as an image to clear.
+        let original = tempDir.appendingPathComponent("broken.jpg")
+        try Data([0xFF, 0xD8, 0xFF, 0xE1, 0xFF]).write(to: original)
+        let folder = tempDir.appendingPathComponent("failed")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        _ = try? await CleanCopy.make(of: original, in: folder, preset: .everything)
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            let bytes = try Data(contentsOf: folder.appendingPathComponent(name))
+            #expect(bytes == (try Data(contentsOf: original)))
+        }
+    }
+
+    // MARK: Marks
+
+    @Test func marksShowWhatAFileGivesAway() async throws {
+        let signed = load(try signedPNG())
+        #expect(signed.privacyMarks.contains(.signature))
+        #expect(signed.privacyMarks.contains(.ai))
+        #expect(signed.privacyMarks.contains(.author))
+        #expect(!signed.privacyMarks.contains(.location))
+        let word = load(try docx())
+        #expect(word.privacyMarks == [.author])
+        let plain = load(try copy("sample.txt", as: "plain.txt"))
+        #expect(plain.privacyMarks.isEmpty)
+        // The artist of a song is not private.
+        let song = load(try copy("sample.mp3", as: "song.mp3"))
+        song.stage(.text("Band"), for: .general(.artist))
+        try await save(song)
+        #expect(!load(song.url).privacyMarks.contains(.author))
+        try await signed.clear(.everything, preserveModificationDate: true)
+        #expect(signed.privacyMarks.isEmpty)
+    }
+
+    @Test func coordinatesAndLocationTextParse() {
+        #expect(Coordinates("55.75000, 37.61000") == Coordinates("55.75, 37.61"))
+        #expect(Coordinates("nowhere") == nil)
+        #expect(MovieContainer.parseLocation("+55.7500+037.6100+150.000/")?.0 == 55.75)
+        #expect(MovieContainer.parseLocation("-33.8688+151.2093/")?.1 == 151.2093)
+        #expect(MovieContainer.parseLocation("garbage") == nil)
+    }
+
+    // MARK: Names and tags
+
+    @Test func patternBuildsAndReadsNames() {
+        let pattern = NamePattern("{track} - {artist} - {title}")
+        let values: [GeneralField: String] = [.track: "3/12", .artist: "AC/DC", .title: "Back: in Black"]
+        #expect(pattern.name { values[$0] } == "03 - AC-DC - Back- in Black")
+        #expect(pattern.name { $0 == .artist ? "x" : nil } == nil)
+        #expect(pattern.values(from: "03 - Band - Song - Live") == [.track: "03", .artist: "Band", .title: "Song - Live"])
+        #expect(pattern.values(from: "no separators") == nil)
+        #expect(NamePattern("{year}").name { $0 == .date ? "2019-05-01" : nil } == "2019")
+        #expect(NamePattern("plain").name { _ in "x" } == nil)
+        #expect(NamePattern("plain").values(from: "plain") == nil)
+        #expect(NamePattern("{unknown} {title}").name { _ in "T" } == "{unknown} T")
+    }
+
+    @Test func renameFromTagsIsStagedAndKeepsTheExtension() async throws {
+        let first = load(try copy("sample.mp3", as: "a.mp3"))
+        first.stage(.text("Band"), for: .general(.artist))
+        first.stage(.text("Song"), for: .general(.title))
+        try await save(first)
+        let changes = NameChange.renames([first], pattern: NamePattern("{artist} - {title}"))
+        #expect(changes[0].newName == "Band - Song.mp3")
+        changes[0].apply()
+        #expect(first.isDirty)
+        #expect(FileManager.default.fileExists(atPath: tempDir.appendingPathComponent("a.mp3").path))
+        try await save(first)
+        #expect(first.name == "Band - Song.mp3")
+        #expect(FileManager.default.fileExists(atPath: first.url.path))
+    }
+
+    @Test func renameMarksProblemsAndLeavesThoseFilesAlone() async throws {
+        let one = load(try copy("sample.mp3", as: "one.mp3"))
+        let two = load(try copy("sample.mp3", as: "two.mp3"))
+        let empty = load(try copy("sample.flac", as: "empty.flac"))
+        for file in [one, two] {
+            file.stage(.text("Same"), for: .general(.title))
+            try await save(file)
+        }
+        empty.stage(nil, for: .general(.title))
+        try await save(empty)
+        let changes = NameChange.renames([one, two, empty], pattern: NamePattern("{title}"))
+        #expect(changes[0].problem == nil)
+        #expect(changes[1].problem == .nameTaken)
+        #expect(changes[2].problem == .missingValue)
+        changes.forEach { $0.apply() }
+        #expect(one.isDirty)
+        #expect(!two.isDirty)
+        #expect(!empty.isDirty)
+        // A name taken by another file on disk.
+        _ = try copy("sample.mp3", as: "Taken.mp3")
+        let taken = NameChange.renames([one], pattern: NamePattern("Taken{track}"))
+        #expect(taken[0].problem == .missingValue || taken[0].newName != nil)
+        one.stage(.text("7"), for: .general(.track))
+        #expect(NameChange.renames([one], pattern: NamePattern("{title}")).first?.problem == nil)
+        one.stage(.text("Taken"), for: .general(.title))
+        #expect(NameChange.renames([one], pattern: NamePattern("{title}")).first?.problem == .nameTaken)
+    }
+
+    @Test func tagsFromNameFillOnlyFieldsTheFileHas() async throws {
+        let song = load(try copy("sample.mp3", as: "07 - Band - Song.mp3"))
+        let photo = load(try copy("sample.jpg", as: "07 - Band - Photo.jpg"))
+        let other = load(try copy("sample.mp3", as: "nothing.mp3"))
+        let changes = NameChange.tagging([song, photo, other], pattern: NamePattern("{track} - {artist} - {title}"))
+        #expect(changes[2].problem == .noMatch)
+        changes.forEach { $0.apply() }
+        try await save(song)
+        #expect(song.values[.general(.track)] == .text("07"))
+        #expect(song.values[.general(.artist)] == .text("Band"))
+        #expect(song.values[.general(.title)] == .text("Song"))
+        #expect(photo.currentValue(for: .general(.title)) == .text("Photo"))
+        #expect(photo.staged[.general(.track)] == nil)
+        #expect(!other.isDirty)
+    }
+
+    // MARK: Shifting dates
+
+    @Test func shiftingKeepsHowDatesAreWritten() {
+        #expect(DateShift.shifted("2019:12:31 23:30:00", by: 3600) == "2020:01:01 00:30:00")
+        #expect(DateShift.shifted("2019-01-02T03:04:05+03:00", by: -3 * 3600 - 4 * 60) == "2019-01-02T00:00:05+03:00")
+        #expect(DateShift.shifted("2019-01-02T03:04", by: 60) == "2019-01-02T03:05")
+        #expect(DateShift.shifted("2024-02-28 12:00:00", by: 86400) == "2024-02-29 12:00:00")
+        #expect(DateShift.shifted("2019", by: 3600) == nil)
+        #expect(DateShift.shifted("2019-01-02", by: 3600) == nil)
+    }
+
+    @Test func shiftingMovesEveryDateOfAPhoto() async throws {
+        let url = try copy("sample.jpg", as: "shift.jpg")
+        guard try runExifTool(["-DateTimeOriginal=2019:01:02 03:04:05", "-CreateDate=2019:01:02 03:04:05", "-XMP-photoshop:DateCreated=2019:01:02 03:04:05"], url) else { return }
+        let item = load(url)
+        #expect(DateShift.canShift(item), "\(item.values[.general(.date)]?.displayText ?? "none")")
+        DateShift.apply(to: item, by: 3 * 3600)
+        try await save(item)
+        let tags = try #require(try exifTags(url))
+        let dates = tags.filter { $0.contains("DateTimeOriginal") || $0.contains("DateCreated") || $0.contains("CreateDate") }
+        #expect(!dates.isEmpty)
+        #expect(dates.allSatisfy { $0.contains("06:04:05") }, "\(dates)")
+    }
+
+    @Test func songsAreNotShifted() async throws {
+        let song = load(try copy("sample.mp3", as: "dated.mp3"))
+        song.stage(.text("2019-01-02T03:04:05"), for: .general(.date))
+        try await save(song)
+        #expect(!DateShift.canShift(load(song.url)))
+    }
+
     // MARK: Previews
 
     @Test func previewsExistForDifferentKinds() async throws {

@@ -171,6 +171,9 @@ struct ImageIOProvider: MetadataProvider {
         if container != nil || Self.clearableTypes.contains(type) {
             data.add(.embeddedMetadata, .text(FieldSpec.presentValue))
         }
+        if writable, properties[kCGImagePropertyGPSDictionary] != nil {
+            data.add(.embeddedLocation, .text(FieldSpec.presentValue))
+        }
         return data
     }
 
@@ -339,6 +342,7 @@ struct ImageIOProvider: MetadataProvider {
         if !imageChanges.isEmpty {
             try writeThroughImageIO(url: url, changes: imageChanges, to: temporary)
             guard container != nil else {
+                try Self.checkLocationIsGone(changes, in: temporary, of: url)
                 _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
                 return url
             }
@@ -349,14 +353,30 @@ struct ImageIOProvider: MetadataProvider {
             throw MetadataError(tr("ImageIO could not open %@", url.lastPathComponent))
         }
         if !imageChanges.isEmpty { result.restoreBlocks(from: container) }
+        if changes[.embeddedLocation] != nil { result.removeLocationFromExif() }
+        if changes[.embeddedLocation] != nil, let store = result.c2paStore {
+            // A record may hold the coordinates too, as values of an Exif assertion.
+            for leaf in store.leaves where ["gps", "location"].contains(where: leaf.label.lowercased().contains) {
+                credentials[leaf.label] = .some(nil)
+            }
+        }
         if !credentials.isEmpty, var store = result.c2paStore {
             try store.apply(credentials)
             result.setC2PAStore(store)
         }
         for (name, value) in blocks { result.apply(value, toItemNamed: name) }
         try result.serialized.write(to: temporary)
+        try Self.checkLocationIsGone(changes, in: temporary, of: url)
         _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         return url
+    }
+
+    private static func checkLocationIsGone(_ changes: [FieldKey: FieldValue?], in written: URL, of url: URL) throws {
+        guard changes[.embeddedLocation] != nil,
+              let source = CGImageSourceCreateWithURL(written as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              properties[kCGImagePropertyGPSDictionary] != nil else { return }
+        throw MetadataError(tr("Could not remove all metadata from %@. The file was not changed.", url.lastPathComponent))
     }
 
     /// Writes the image without its metadata to `temporary`, and refuses the result if anything identifying is left.
@@ -435,8 +455,17 @@ struct ImageIOProvider: MetadataProvider {
             try apply(FieldValue(strings: strings, kind: mapping.field.kind), path: mapping.path, shape: mapping.shape, to: metadata)
         }
 
+        var removesLocation = false
         for (key, value) in changes {
-            if case .xmp(let path) = key {
+            if key == .embeddedLocation {
+                removesLocation = true
+                var paths: [String] = []
+                CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, nil) { path, _ in
+                    if (path as String).contains("GPS") { paths.append(path as String) }
+                    return true
+                }
+                paths.forEach { _ = CGImageMetadataRemoveTagWithPath(metadata, nil, $0 as CFString) }
+            } else if case .xmp(let path) = key {
                 let fallbackShape: XMPShape
                 if case .list? = value { fallbackShape = .seq } else { fallbackShape = .text }
                 let shape = Self.shape(ofExisting: path, in: existing) ?? fallbackShape
@@ -451,7 +480,8 @@ struct ImageIOProvider: MetadataProvider {
         guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, type, 1, nil) else {
             throw MetadataError(tr("Could not create %@", temporary.lastPathComponent))
         }
-        let options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: false]
+        var options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: false]
+        if removesLocation { options[kCGImageMetadataShouldExcludeGPS] = true }
         guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else {
             let reason = error?.takeRetainedValue().localizedDescription ?? tr("unknown error")
             throw MetadataError(tr("ImageIO could not write %@: %@", url.lastPathComponent, reason))

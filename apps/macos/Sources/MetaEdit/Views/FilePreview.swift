@@ -57,6 +57,10 @@ struct PreviewSection: View {
         if files.count == 1 {
             FilePreview(file: files[0], side: Self.singleSide)
                 .frame(maxWidth: .infinity)
+            if let coordinates = files[0].coordinates {
+                // A new identity per file, so a map opened for one file does not stay open for the next.
+                LocationSection(coordinates: coordinates).id(files[0].id)
+            }
         } else {
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 10) {

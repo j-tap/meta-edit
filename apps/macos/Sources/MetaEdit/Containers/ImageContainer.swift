@@ -293,6 +293,63 @@ struct ImageContainer: Sendable {
         items[index].body = store.serialized
     }
 
+    /// Removes the location from the Exif block, where ImageIO keeps it in a PNG even when asked to drop it.
+    mutating func removeLocationFromExif() {
+        for index in items.indices where items[index].name == "PNG eXIf" {
+            if let cleaned = Self.removingGPS(fromTIFF: items[index].body) { items[index].body = cleaned }
+        }
+    }
+
+    /// The TIFF block without its GPS directory: the values are zeroed and the entry pointing to them dropped.
+    static func removingGPS(fromTIFF source: Data) -> Data? {
+        var data = Data(source)
+        guard data.count >= 8 else { return nil }
+        let isLittle = data[0] == 0x49
+        func read16(_ at: Int) -> Int {
+            isLittle ? Int(data[at]) | Int(data[at + 1]) << 8 : Int(data[at]) << 8 | Int(data[at + 1])
+        }
+        func read32(_ at: Int) -> Int {
+            isLittle ? (0..<4).reduce(0) { $0 | Int(data[at + $1]) << (8 * $1) } : (0..<4).reduce(0) { $0 << 8 | Int(data[at + $1]) }
+        }
+        let directory = read32(4)
+        guard directory + 2 <= data.count else { return nil }
+        let count = read16(directory)
+        let entries = directory + 2
+        let end = entries + count * 12
+        guard end + 4 <= data.count else { return nil }
+        guard let position = (0..<count).map({ entries + $0 * 12 }).first(where: { read16($0) == 0x8825 }) else { return data }
+
+        let sizes = [1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8]
+        let gps = read32(position + 8)
+        if gps + 2 <= data.count {
+            let gpsCount = read16(gps)
+            let gpsEnd = gps + 2 + gpsCount * 12
+            if gpsEnd + 4 <= data.count {
+                for index in 0..<gpsCount {
+                    let entry = gps + 2 + index * 12
+                    let length = (sizes[read16(entry + 2)] ?? 1) * read32(entry + 4)
+                    let offset = read32(entry + 8)
+                    if length > 4, offset >= 0, length <= data.count, offset <= data.count - length {
+                        data.resetBytes(in: offset..<(offset + length))
+                    }
+                }
+                data.resetBytes(in: gps..<(gpsEnd + 4))
+            }
+        }
+        // Later entries move up; the block keeps its size, so no other offset changes.
+        let after = data[(position + 12)..<(end + 4)]
+        data.replaceSubrange(position..<(end - 12 + 4), with: Data(after))
+        data.resetBytes(in: (end - 12 + 4)..<(end + 4))
+        if isLittle {
+            data[directory] = UInt8((count - 1) & 0xFF)
+            data[directory + 1] = UInt8((count - 1) >> 8)
+        } else {
+            data[directory] = UInt8((count - 1) >> 8)
+            data[directory + 1] = UInt8((count - 1) & 0xFF)
+        }
+        return data
+    }
+
     /// Everything but what the image needs to look the same. Keeps the orientation, or the picture would turn.
     mutating func removeAllMetadata(orientation: Int) {
         items.removeAll { item in

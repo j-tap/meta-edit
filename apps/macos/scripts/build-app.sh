@@ -23,6 +23,10 @@ printf 'APPL????' > "$bundle/Contents/PkgInfo"
 # languages the app speaks, so its own menus (Edit, Window, Services) follow the chosen language.
 for lang in $(languages); do
   mkdir -p "$bundle/Contents/Resources/$lang.lproj"
+  # The title of the file manager command is shown by macOS, so it is translated the way macOS expects.
+  if [[ -f "$app/Resources/ServicesMenu/$lang.strings" ]]; then
+    cp "$app/Resources/ServicesMenu/$lang.strings" "$bundle/Contents/Resources/$lang.lproj/ServicesMenu.strings"
+  fi
 done
 if [[ -f "$app/Resources/$icon_file" ]]; then
   cp "$app/Resources/$icon_file" "$bundle/Contents/Resources/$icon_file"

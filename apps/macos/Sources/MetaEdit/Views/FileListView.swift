@@ -13,6 +13,10 @@ struct FileListView: View {
                     .contextMenu {
                         Button(tr("Reveal in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
                         Button(tr("Revert Changes")) { file.revertAll() }.disabled(!file.isDirty)
+                        Button(tr("Clear Metadata…")) {
+                            if !state.selection.contains(file.id) { state.selection = [file.id] }
+                            state.requestClear()
+                        }
                         Divider()
                         Button(tr("Remove from List")) { state.remove([file.id]) }
                     }
@@ -66,6 +70,14 @@ struct FileRow: View {
                     .truncationMode(.middle)
             }
             Spacer(minLength: 4)
+            HStack(spacing: 3) {
+                ForEach(file.privacyMarks) { mark in
+                    Image(systemName: mark.symbol)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .help(mark.help)
+                }
+            }
             if let error = file.error {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(.yellow)

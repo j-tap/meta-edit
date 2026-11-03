@@ -44,10 +44,15 @@ From the repository root: `make macos`, `make macos-dmg`, `make test-macos`.
 - Previews through Quick Look: a thumbnail in each list row, a large preview for one selected file, a strip for several.
 - Content Credentials (C2PA) in JPEG and PNG: every value is editable, the whole record is removable, and fields that
   invalidate the signature are marked. Saving through ImageIO no longer loses the record, comments or other unknown blocks.
-- Clear All Metadata for sending files privately; see "Clearing all metadata" in `docs/metadata-schema.md`.
+- Clear Metadata for sending files privately: four presets, a clean copy or the original, and Create Clean Copy in the
+  Finder context menu. See "Clearing metadata" in `docs/metadata-schema.md`. macOS lists the command once the app is
+  in `/Applications` and has run; a new command may need a log out.
+- Documents: PDF through PDFKit, Office and OpenDocument through the system `zip` and `unzip`.
+- Privacy marks in the file list, coordinates and an on-request map for files with a location.
+- Names and Tags (pattern with a preview) and Shift Dates, in the Tools menu and the toolbar.
 - Preserve modification date on save (setting), Save and Save All, quit guard for unsaved changes.
 
-Not yet: ExifTool integration, PDF and Office documents, Markdown front matter, rename from tags.
+Not yet: ExifTool integration, Markdown front matter.
 
 ## Notes on platform quirks
 
@@ -57,6 +62,8 @@ Not yet: ExifTool integration, PDF and Office documents, Markdown front matter, 
 - With the Command Line Tools alone, `xcrun` cannot report a platform path, so SwiftPM does not find the
   Testing framework and its macro plugin. `scripts/test.sh` detects that layout and passes the framework,
   plugin and rpath flags explicitly; with Xcode it runs plain `swift test`.
+- PDFKit keeps XMP streams when it writes a document, so `DocumentProvider` blanks them in place. ImageIO keeps camera
+  tags in HEIC and TIFF, and GPS in a PNG `eXIf` chunk, when asked to drop them, so these are handled in the file itself.
 - ImageIO drops JPEG APP11 and comments on write, so `ImageContainer` reads the original blocks and puts them back.
   It parses JPEG segments and PNG chunks itself, because ImageIO does not expose them.
 - ImageIO writes an XMP packet only when the metadata carries an `iio:hasXMP` marker; the provider adds it.

@@ -21,9 +21,17 @@ struct ContentView: View {
                     .help(tr("Remove from list"))
             }
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { state.clearSelected() } label: { Label(tr("Clear All Metadata"), systemImage: "eraser") }
+                Button { state.requestClear() } label: { Label(tr("Clear Metadata…"), systemImage: "eraser") }
                     .disabled(!state.canClearSelected)
-                    .help(tr("Mark all metadata of the selected files for removal. Nothing changes until you save."))
+                    .help(tr("Remove metadata before sending a file, in a clean copy or in the original."))
+                Menu {
+                    Button(tr("Names and Tags…")) { state.requestNames() }
+                    Button(tr("Shift Dates…")) { state.requestDateShift() }
+                } label: {
+                    Label(tr("More"), systemImage: "ellipsis.circle")
+                }
+                .disabled(state.selection.isEmpty)
+                .help(tr("More tools for the selected files"))
                 Button { state.saveSelected() } label: { Label(tr("Save"), systemImage: "square.and.arrow.down") }
                     .disabled(!state.canSaveSelected)
                     .help(tr("Save selected files (%@)", Shortcut.save.symbols))
@@ -38,6 +46,15 @@ struct ContentView: View {
         }
         .sheet(item: $state.pendingSave) { request in
             SaveConfirmationView(request: request)
+        }
+        .sheet(item: $state.pendingClear) { request in
+            ClearSheet(files: request.files)
+        }
+        .sheet(item: $state.pendingNames) { request in
+            NamesSheet(files: request.files)
+        }
+        .sheet(item: $state.pendingDateShift) { request in
+            DateShiftSheet(files: request.files)
         }
     }
 }

@@ -10,7 +10,10 @@ only the tags change.
 
 ## Features
 
-- Clear all metadata in one click before sending a file: GPS, camera, author, AI and origin records (C2PA).
+- Clear metadata before sending a file: everything, location only, everything except the author, or the signature.
+  A clean copy leaves your original untouched. Also in the Finder context menu, as Create Clean Copy.
+- Small marks in the list show what each file gives away: location, camera, author, AI, signature.
+- File names from tags and tags from file names. Shift photo dates for a camera set to the wrong time.
 - See what you are editing: thumbnails of pictures, documents and videos.
 - Music, photos, video and everything else in one window. Unknown formats still get name, dates, Finder tags
   and Finder comment.
@@ -34,9 +37,10 @@ every write to make sure of it.
 | Audio | MP3, FLAC, OGG Vorbis, Opus, M4A (AAC, ALAC), WAV, AIFF, APE, WavPack, Musepack, WMA, DSF, DFF | title, artist, album, album artist, year, genre, track, disc, composer, comment, lyrics, BPM, ISRC, cover, any raw ID3v2 / Vorbis / MP4 / APE / ASF tag |
 | Video | MP4, M4V, MKV, WebM | title, artist, description, comment, genre, cover and more |
 | Images | JPEG, PNG, TIFF, HEIC, AVIF, GIF, JPEG 2000, PSD; WebP and RAW read-only | title, creator, description, keywords, copyright, rating, headline, credit, city, country, label, any XMP tag; EXIF is shown |
+| Documents | PDF, Word, Excel, PowerPoint, OpenDocument | title, author, subject, keywords; company and other properties read only |
 | Any file | — | name, Finder tags and colours, Finder comment, "Where from", created and modified dates |
 
-Planned: PDF and Office documents, [ExifTool](https://exiftool.org) for RAW, MOV and rare formats, Windows
+Planned: [ExifTool](https://exiftool.org) for RAW, MOV and rare formats, Windows
 and Linux versions.
 
 ## Install

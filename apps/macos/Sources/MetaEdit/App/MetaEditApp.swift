@@ -31,6 +31,14 @@ struct MetaEditApp: App {
                     .keyboardShortcut(Shortcut.deselectAll)
                     .disabled(state.selection.isEmpty)
             }
+            CommandMenu(tr("Tools")) {
+                Button(tr("Clear Metadata…")) { state.requestClear() }
+                    .disabled(!state.canClearSelected)
+                Button(tr("Names and Tags…")) { state.requestNames() }
+                    .disabled(state.selection.isEmpty)
+                Button(tr("Shift Dates…")) { state.requestDateShift() }
+                    .disabled(state.selection.isEmpty)
+            }
             CommandGroup(replacing: .saveItem) {
                 Button(tr("Save")) { state.saveSelected() }
                     .keyboardShortcut(Shortcut.save)
@@ -59,6 +67,17 @@ struct MetaEditApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+    }
+
+    /// The file manager command declared under NSServices in Info.plist.
+    @MainActor @objc func createCleanCopy(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if !urls.isEmpty { AppState.shared.clearToCopiesNextToOriginals(urls) }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         AppState.shared.addURLs(urls)
     }

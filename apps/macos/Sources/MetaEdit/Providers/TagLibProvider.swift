@@ -174,6 +174,7 @@ struct TagLibProvider: MetadataProvider {
             }
 
             data.add(.embeddedMetadata, .text(FieldSpec.presentValue))
+            if format.family == .mp4 { MovieContainer.addFields(of: url, to: &data) }
             for (order, name) in props.keys.sorted().enumerated() {
                 let values = props[name] ?? []
                 let kind: FieldKind = values.count > 1 ? .list : .text
@@ -244,6 +245,7 @@ struct TagLibProvider: MetadataProvider {
             if format.family == .mp4 { try MovieContainer.removeMetadata(from: url) }
             return url
         }
+        if changes[.embeddedLocation] != nil { try MovieContainer.removeLocation(from: url) }
         // A cover copied from another file is read before this one is opened for writing.
         let cover: (bytes: Data, mimeType: String)?
         if case .picture(let picture)?? = changes[.general(.cover)] {
@@ -251,6 +253,7 @@ struct TagLibProvider: MetadataProvider {
         } else {
             cover = nil
         }
+        if changes.keys.allSatisfy({ $0 == .embeddedLocation }) { return url }
         try Self.withFile(url) { file in
             for (key, value) in changes {
                 switch key {

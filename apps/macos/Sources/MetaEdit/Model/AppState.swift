@@ -15,6 +15,9 @@ final class AppState {
     var selection: Set<UUID> = []
     var filterText = ""
     var pendingSave: SaveRequest?
+    var pendingClear: ToolRequest?
+    var pendingNames: ToolRequest?
+    var pendingDateShift: ToolRequest?
     private(set) var status: String?
     var preserveModificationDate: Bool {
         didSet { UserDefaults.standard.set(preserveModificationDate, forKey: Self.preserveModificationDateKey) }
@@ -153,21 +156,94 @@ final class AppState {
         files.forEach { $0.revert(key) }
     }
 
-    var canClearSelected: Bool { !isSaving && selectedFiles.contains(where: \.isWritable) }
+    // MARK: Clearing
 
-    /// Stages the removal of all metadata of the selection. Says so when some files can lose only their
-    /// file attributes, because someone clearing files for privacy must not believe they are clean.
-    func clearSelected() {
+    var canClearSelected: Bool { !isSaving && !selection.isEmpty }
+
+    func requestClear() {
         let files = selectedFiles
-        files.forEach { $0.stageClearAll() }
-        showStatus(tr("Metadata marked for removal. Save to apply."))
-        let incomplete = files.filter { !$0.canClearEmbeddedMetadata }
-        guard !incomplete.isEmpty else { return }
+        guard !files.isEmpty else { return }
+        pendingClear = ToolRequest(files: files)
+    }
+
+    /// Asks for a folder, then writes clean copies there and shows them.
+    func clearToCopies(_ files: [FileItem], preset: ClearPreset) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.message = tr("Choose where to save the clean copies")
+        panel.prompt = tr("Save Here")
+        panel.directoryURL = files.first?.url.deletingLastPathComponent()
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        let originals = files.map(\.url)
+        saves.enqueue {
+            let report = await Self.makeCopies(of: originals.map { ($0, folder) }, preset: preset)
+            self.finishCopies(report)
+        }
+    }
+
+    /// Clean copies next to the originals, without any questions: the file manager command.
+    func clearToCopiesNextToOriginals(_ urls: [URL]) {
+        saves.enqueue {
+            let expanded = await Task.detached(priority: .userInitiated) { Self.expand(urls) }.value
+            let report = await Self.makeCopies(of: expanded.map { ($0, $0.deletingLastPathComponent()) }, preset: .everything)
+            self.finishCopies(report)
+        }
+    }
+
+    static func makeCopies(of sources: [(file: URL, folder: URL)], preset: ClearPreset) async -> ClearReport {
+        var report = ClearReport()
+        for source in sources {
+            do {
+                report.done.append(try await CleanCopy.make(of: source.file, in: source.folder, preset: preset))
+            } catch {
+                report.failed.append((source.file.lastPathComponent, error.localizedDescription))
+            }
+        }
+        return report
+    }
+
+    private func finishCopies(_ report: ClearReport) {
+        showStatus(report.failed.isEmpty ? trPlural("Saved %d files", report.done.count) : tr("Saved %d, failed %d", report.done.count, report.failed.count))
+        if !report.done.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(report.done) }
+        presentFailures(report)
+    }
+
+    func clearOriginals(_ files: [FileItem], preset: ClearPreset) {
+        saves.enqueue {
+            var report = ClearReport()
+            for file in files {
+                do {
+                    try await file.clear(preset, preserveModificationDate: self.preserveModificationDate)
+                    report.done.append(file.url)
+                } catch {
+                    report.failed.append((file.name, error.localizedDescription))
+                }
+            }
+            self.showStatus(report.failed.isEmpty ? trPlural("Saved %d files", report.done.count) : tr("Saved %d, failed %d", report.done.count, report.failed.count))
+            self.presentFailures(report)
+        }
+    }
+
+    /// A failure to clear must not go unnoticed: the user is about to send these files.
+    private func presentFailures(_ report: ClearReport) {
+        guard !report.failed.isEmpty else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("Embedded metadata can't be removed from %d of the selected files", incomplete.count)
-        alert.informativeText = tr("These files keep part of their embedded metadata and will not be fully cleaned: %@", incomplete.map(\.name).joined(separator: ", "))
+        alert.messageText = tr("These files were not cleaned")
+        alert.informativeText = report.failed.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")
         alert.runModal()
+    }
+
+    func requestNames() {
+        let files = selectedFiles
+        if !files.isEmpty { pendingNames = ToolRequest(files: files) }
+    }
+
+    func requestDateShift() {
+        let files = selectedFiles
+        if !files.isEmpty { pendingDateShift = ToolRequest(files: files) }
     }
 
     // MARK: Saving
@@ -260,6 +336,13 @@ final class AppState {
             return .terminateLater
         }
     }
+}
+
+/// A dialog working on the files selected when it was opened.
+@MainActor
+struct ToolRequest: Identifiable {
+    let id = UUID()
+    let files: [FileItem]
 }
 
 /// A multi-file save waiting for confirmation. See docs/batch-editing.md.
