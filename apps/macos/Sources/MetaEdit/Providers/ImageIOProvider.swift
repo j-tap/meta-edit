@@ -7,12 +7,16 @@ import UniformTypeIdentifiers
 ///
 /// Two ImageIO quirks are handled here: an XMP packet is only serialised when the `iio:hasXMP`
 /// marker tag is present, and the IPTC IIM block is regenerated from XMP on write, so IPTC-only
-/// values are mirrored into XMP before writing to keep them.
+/// values are mirrored into XMP before writing to keep them. Blocks ImageIO neither shows nor keeps, such as
+/// C2PA and comments, are handled by ImageContainer.
 struct ImageIOProvider: MetadataProvider {
     let id = ProviderID.imageIO
 
     private static let readableTypes = Set((CGImageSourceCopyTypeIdentifiers() as? [String]) ?? [])
     private static let writableTypes = Set((CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
+    /// Types other than JPEG and PNG that can be cleared completely. A test proves it for each one: ImageIO itself
+    /// keeps camera tags when asked to drop them, and what stays in other formats may be invisible to it.
+    private static let clearableTypes: Set<String> = ["public.heic", "public.heif"]
     // Core Foundation strings are not Sendable, so the static tables below hold Swift strings.
     private static let iioNamespace = "http://ns.apple.com/ImageIO/1.0/"
 
@@ -91,6 +95,12 @@ struct ImageIOProvider: MetadataProvider {
 
     private static let mappingsByKey = Dictionary(uniqueKeysWithValues: mappings.map { ($0.field.key, $0) })
 
+    /// IPTC datasets ImageIO regenerates from an XMP property, so they are written through that property.
+    private static let mappingsByIPTCName: [String: Mapping] = {
+        let iptc = mappings.filter { $0.fallback?.dictionary == kCGImagePropertyIPTCDictionary as String }
+        return Dictionary(iptc.compactMap { mapping in mapping.fallback.map { ($0.key, mapping) } }, uniquingKeysWith: { first, _ in first })
+    }()
+
     func supports(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) else { return false }
         return Self.readableTypes.contains(type.identifier)
@@ -123,6 +133,11 @@ struct ImageIOProvider: MetadataProvider {
             CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, nil) { path, tag in
                 let path = path as String
                 guard !path.hasPrefix("iio:") else { return true }
+                // A structure, such as an entry of xmpMM:History, shows each of its values as a field.
+                if Self.holdsStructures(tag) {
+                    tags += Self.nestedValues(of: path, in: metadata).map { ($0.path, $0.strings, .text) }
+                    return true
+                }
                 let strings = Self.strings(from: CGImageMetadataTagCopyValue(tag))
                 guard !strings.isEmpty else { return true }
                 switch CGImageMetadataTagGetType(tag) {
@@ -145,11 +160,68 @@ struct ImageIOProvider: MetadataProvider {
                 let strings = Self.strings(from: value as CFTypeRef?)
                 guard !strings.isEmpty else { continue }
                 let kind: FieldKind = strings.count > 1 ? .list : .text
-                data.add(.raw(.iptc(name as String), label: "IPTC " + (name as String), kind: kind, writable: false, order: data.specs.count),
+                let isWritable = writable && Self.mappingsByIPTCName[name as String] != nil
+                data.add(.raw(.iptc(name as String), label: "IPTC " + (name as String), kind: kind, writable: isWritable, order: data.specs.count),
                          FieldValue(strings: strings, kind: kind))
             }
         }
+
+        let container = (try? Data(contentsOf: url, options: .mappedIfSafe)).flatMap { ImageContainer($0) }
+        if let container { Self.addContainerFields(of: container, to: &data) }
+        if container != nil || Self.clearableTypes.contains(type) {
+            data.add(.embeddedMetadata, .text(FieldSpec.presentValue))
+        }
         return data
+    }
+
+    /// Fields for what only the file itself shows: C2PA values, comments, PNG text and binary blocks.
+    private static func addContainerFields(of container: ImageContainer, to data: inout ProviderData) {
+        for item in container.items {
+            guard let name = item.name else { continue }
+            if name == ImageContainer.c2paName {
+                data.add(FieldSpec(key: .container(name), label: name, group: .credentials, kind: .block, order: 0), .text(FieldSpec.presentValue))
+                let leaves = container.c2paStore?.leaves ?? []
+                for (order, leaf) in leaves.enumerated() {
+                    data.add(FieldSpec(key: .c2pa(leaf.label), label: leaf.label, group: .credentials, kind: leaf.kind, order: order + 1), leaf.value)
+                }
+            } else if case .text(let text) = item.role {
+                let kind: FieldKind = text.contains("\n") ? .multiline : .text
+                data.add(.raw(.container(name), label: name, kind: kind, writable: true, order: data.specs.count), FieldValue(strings: [text], kind: kind))
+            } else {
+                data.add(.raw(.container(name), label: name, kind: .block, writable: true, order: data.specs.count), .text(FieldSpec.presentValue))
+            }
+        }
+    }
+
+    private static func holdsStructures(_ tag: CGImageMetadataTag) -> Bool {
+        switch CGImageMetadataTagGetType(tag) {
+        case .structure:
+            return true
+        case .arrayOrdered, .arrayUnordered, .alternateArray:
+            guard let items = CGImageMetadataTagCopyValue(tag) as? [CGImageMetadataTag] else { return false }
+            return items.contains { CGImageMetadataTagGetType($0) == .structure || holdsStructures($0) }
+        default:
+            return false
+        }
+    }
+
+    /// Plain values under `root`, each with the full path that reads and writes it.
+    private static func nestedValues(of root: String, in metadata: CGImageMetadata) -> [(path: String, strings: [String])] {
+        var result: [(path: String, strings: [String])] = []
+        let options = [kCGImageMetadataEnumerateRecursively: true] as CFDictionary
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, root as CFString, options) { path, tag in
+            let path = path as String
+            let full = path.hasPrefix(root) ? path : (path.hasPrefix("[") ? root + path : root + "." + path)
+            switch CGImageMetadataTagGetType(tag) {
+            case .string, .default:
+                let strings = strings(from: CGImageMetadataTagCopyValue(tag))
+                if !strings.isEmpty { result.append((full, strings)) }
+            default:
+                break
+            }
+            return true
+        }
+        return result
     }
 
     /// XMP value first, then the Exif / IPTC fallback.
@@ -240,6 +312,100 @@ struct ImageIOProvider: MetadataProvider {
     // MARK: Write
 
     func write(url: URL, changes: [FieldKey: FieldValue?]) throws -> URL {
+        let original = try Data(contentsOf: url, options: .mappedIfSafe)
+        let container = ImageContainer(original)
+        let temporary = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).metaedit-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+
+        if changes[.embeddedMetadata] != nil {
+            try writeWithoutMetadata(url: url, container: container, to: temporary)
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+            return url
+        }
+
+        var blocks: [String: FieldValue?] = [:]
+        var credentials: [String: FieldValue?] = [:]
+        var imageChanges: [FieldKey: FieldValue?] = [:]
+        for (key, value) in changes {
+            switch key {
+            case .container(let name): blocks[name] = .some(value)
+            case .c2pa(let label): credentials[label] = .some(value)
+            default: imageChanges[key] = .some(value)
+            }
+        }
+
+        var base = original
+        if !imageChanges.isEmpty {
+            try writeThroughImageIO(url: url, changes: imageChanges, to: temporary)
+            guard container != nil else {
+                _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+                return url
+            }
+            base = try Data(contentsOf: temporary)
+        }
+        guard let container else { return url }
+        guard var result = ImageContainer(base) else {
+            throw MetadataError(tr("ImageIO could not open %@", url.lastPathComponent))
+        }
+        if !imageChanges.isEmpty { result.restoreBlocks(from: container) }
+        if !credentials.isEmpty, var store = result.c2paStore {
+            try store.apply(credentials)
+            result.setC2PAStore(store)
+        }
+        for (name, value) in blocks { result.apply(value, toItemNamed: name) }
+        try result.serialized.write(to: temporary)
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        return url
+    }
+
+    /// Writes the image without its metadata to `temporary`, and refuses the result if anything identifying is left.
+    private func writeWithoutMetadata(url: URL, container: ImageContainer?, to temporary: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(source) else {
+            throw MetadataError(tr("ImageIO could not open %@", url.lastPathComponent))
+        }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        if var container {
+            container.removeAllMetadata(orientation: orientation)
+            try container.serialized.write(to: temporary)
+        } else {
+            guard Self.clearableTypes.contains(type as String) else {
+                throw MetadataError(tr("ImageIO cannot write %@ files", url.pathExtension.uppercased()))
+            }
+            do {
+                try HEIFContainer.removingMetadata(from: Data(contentsOf: url)).write(to: temporary)
+            } catch {
+                throw MetadataError(tr("Could not remove all metadata from %@. The file was not changed.", url.lastPathComponent))
+            }
+        }
+        guard !Self.holdsIdentifyingMetadata(temporary) else {
+            throw MetadataError(tr("Could not remove all metadata from %@. The file was not changed.", url.lastPathComponent))
+        }
+    }
+
+    /// Values that say something about the person, the device or the place, as ImageIO sees them after a clear.
+    private static func holdsIdentifyingMetadata(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return true }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        if properties[kCGImagePropertyGPSDictionary] != nil || properties[kCGImagePropertyIPTCDictionary] != nil { return true }
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any] ?? [:]
+        let identifyingTIFF = [
+            kCGImagePropertyTIFFMake, kCGImagePropertyTIFFModel, kCGImagePropertyTIFFArtist, kCGImagePropertyTIFFCopyright,
+            kCGImagePropertyTIFFSoftware, kCGImagePropertyTIFFImageDescription, kCGImagePropertyTIFFDateTime, kCGImagePropertyTIFFHostComputer,
+        ]
+        if identifyingTIFF.contains(where: { tiff[$0] != nil }) { return true }
+        let exif = properties[kCGImagePropertyExifDictionary] as? [CFString: Any] ?? [:]
+        let identifyingExif = [
+            kCGImagePropertyExifDateTimeOriginal, kCGImagePropertyExifDateTimeDigitized, kCGImagePropertyExifUserComment,
+            kCGImagePropertyExifLensModel, kCGImagePropertyExifBodySerialNumber, kCGImagePropertyExifCameraOwnerName,
+            kCGImagePropertyExifMakerNote,
+        ]
+        return identifyingExif.contains { exif[$0] != nil }
+    }
+
+    /// Writes ImageIO's metadata changes to `temporary`. The pixels are copied, not re-encoded.
+    private func writeThroughImageIO(url: URL, changes: [FieldKey: FieldValue?], to temporary: URL) throws {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let type = CGImageSourceGetType(source) else {
             throw MetadataError(tr("ImageIO could not open %@", url.lastPathComponent))
         }
@@ -275,29 +441,21 @@ struct ImageIOProvider: MetadataProvider {
                 if case .list? = value { fallbackShape = .seq } else { fallbackShape = .text }
                 let shape = Self.shape(ofExisting: path, in: existing) ?? fallbackShape
                 try apply(value, path: path, shape: shape, to: metadata)
+            } else if case .iptc(let name) = key, let mapping = Self.mappingsByIPTCName[name] {
+                try apply(value, path: mapping.path, shape: mapping.shape, to: metadata)
             } else if let mapping = Self.mappingsByKey[key] {
                 try apply(value, path: mapping.path, shape: mapping.shape, to: metadata)
             }
         }
 
-        let temporary = url.deletingLastPathComponent()
-            .appendingPathComponent(".\(url.lastPathComponent).metaedit-\(UUID().uuidString.prefix(8))")
         guard let destination = CGImageDestinationCreateWithURL(temporary as CFURL, type, 1, nil) else {
             throw MetadataError(tr("Could not create %@", temporary.lastPathComponent))
         }
         let options: [CFString: Any] = [kCGImageDestinationMetadata: metadata, kCGImageDestinationMergeMetadata: false]
         guard CGImageDestinationCopyImageSource(destination, source, options as CFDictionary, &error) else {
-            try? FileManager.default.removeItem(at: temporary)
             let reason = error?.takeRetainedValue().localizedDescription ?? tr("unknown error")
             throw MetadataError(tr("ImageIO could not write %@: %@", url.lastPathComponent, reason))
         }
-        do {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            throw error
-        }
-        return url
     }
 
     private static func shape(ofExisting path: String, in metadata: CGImageMetadata?) -> XMPShape? {
@@ -325,7 +483,9 @@ struct ImageIOProvider: MetadataProvider {
             ok = CGImageMetadataSetValueWithPath(metadata, nil, "\(path)[x-default]" as CFString, strings.joined(separator: FieldValue.separator) as CFString)
         case .seq, .bag:
             let parts = path.split(separator: ":", maxSplits: 1).map(String.init)
-            guard parts.count == 2, let namespace = Self.namespaces[parts[0]] else {
+            // A namespace outside the table is known from the tag that already uses it.
+            let existing = CGImageMetadataCopyTagWithPath(metadata, nil, path as CFString).flatMap { CGImageMetadataTagCopyNamespace($0) as String? }
+            guard parts.count == 2, let namespace = Self.namespaces[parts[0]] ?? existing else {
                 throw MetadataError(tr("Unknown XMP namespace in %@", path))
             }
             let tagType: CGImageMetadataType = shape == .seq ? .arrayOrdered : .arrayUnordered

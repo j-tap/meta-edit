@@ -173,6 +173,7 @@ struct TagLibProvider: MetadataProvider {
                 }
             }
 
+            data.add(.embeddedMetadata, .text(FieldSpec.presentValue))
             for (order, name) in props.keys.sorted().enumerated() {
                 let values = props[name] ?? []
                 let kind: FieldKind = values.count > 1 ? .list : .text
@@ -238,6 +239,11 @@ struct TagLibProvider: MetadataProvider {
         guard let format = Self.format(of: url) else {
             throw MetadataError(tr("Unsupported or damaged media file"))
         }
+        if changes[.embeddedMetadata] != nil {
+            try removeAllTags(from: url)
+            if format.family == .mp4 { try MovieContainer.removeMetadata(from: url) }
+            return url
+        }
         // A cover copied from another file is read before this one is opened for writing.
         let cover: (bytes: Data, mimeType: String)?
         if case .picture(let picture)?? = changes[.general(.cover)] {
@@ -262,6 +268,17 @@ struct TagLibProvider: MetadataProvider {
             }
         }
         return url
+    }
+
+    /// Removes every property and every picture, not only the cover.
+    private func removeAllTags(from url: URL) throws {
+        try Self.withFile(url) { file in
+            for name in readProperties(file).keys { setProperty(file, name, nil) }
+            taglib_complex_property_set(file, Self.pictureKey, nil)
+            guard taglib_file_save(file) != 0 else {
+                throw MetadataError(tr("TagLib could not save %@", url.lastPathComponent))
+            }
+        }
     }
 
     private func write(_ value: FieldValue?, for mapping: Mapping, family: Family, to file: UnsafeMutablePointer<TagLib_File>) {

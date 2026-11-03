@@ -2,7 +2,7 @@ import Foundation
 
 /// Editor sections, in display order. See docs/metadata-schema.md.
 enum FieldGroup: Int, CaseIterable, Comparable, Hashable, Sendable {
-    case general, audio, photo, video, document, file, technical, raw
+    case general, audio, photo, video, document, file, credentials, technical, raw
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum FieldGroup: Int, CaseIterable, Comparable, Hashable, Sendable {
         case .video: return tr("Video")
         case .document: return tr("Document")
         case .file: return tr("File")
+        case .credentials: return tr("Content Credentials")
         case .technical: return tr("Technical")
         case .raw: return tr("All tags")
         }
@@ -24,7 +25,8 @@ enum FieldGroup: Int, CaseIterable, Comparable, Hashable, Sendable {
 
 enum FieldKind: Hashable, Sendable {
     /// `list` is edited as comma separated text, `lines` as one item per line (for items that may contain commas).
-    case text, multiline, integer, boolean, date, list, lines, image
+    /// `block` is a binary record that can only be kept or removed as a whole.
+    case text, multiline, integer, boolean, date, list, lines, image, block
 }
 
 /// What a file is, as far as the editor is concerned. Decides which General fields a provider offers
@@ -35,7 +37,7 @@ enum MediaCategory: Hashable, CaseIterable, Sendable {
 
 /// The provider that reads and writes a field.
 enum ProviderID: Hashable, Sendable {
-    case tagLib, imageIO, file
+    case tagLib, imageIO, quickTime, file
 }
 
 /// Identifies a field. General fields are shared between providers, so an audio file and a photo edit
@@ -50,8 +52,14 @@ enum FieldKey: Hashable, Sendable {
     case tagLibProperty(String)
     /// An XMP property path, such as `xmpMM:DocumentID`.
     case xmp(String)
-    /// An IPTC IIM dataset as ImageIO names it, such as `Keywords`. Read only.
+    /// An IPTC IIM dataset as ImageIO names it, such as `Keywords`. Writable when it has an XMP counterpart.
     case iptc(String)
+    /// A value of the C2PA record, such as `c2pa.actions.v2: actions[0].softwareAgent.name`.
+    case c2pa(String)
+    /// A block of a JPEG or PNG that ImageIO does not show, such as `PNG parameters` or `C2PA`.
+    case container(String)
+    /// Everything embedded in the file at once: removing it is what Clear All Metadata does. Has no row of its own.
+    case embeddedMetadata
 }
 
 /// A named field: one case of GeneralField, FileField, TagLibField or ImageField.
@@ -87,7 +95,14 @@ struct FieldSpec: Identifiable, Hashable, Sendable {
 
     var id: FieldKey { key }
 
-    var displayLabel: String { group == .raw ? label : tr(label) }
+    var displayLabel: String {
+        if key == .embeddedMetadata { return tr("All embedded metadata") }
+        return group == .raw || group == .credentials ? label : tr(label)
+    }
+
+    /// Value of a field that says only that something is there.
+    static let presentValue = "present"
+    static let embeddedMetadata = FieldSpec(key: .embeddedMetadata, label: "All embedded metadata", group: .general, kind: .block)
 
     /// A raw tag, labelled with its own name.
     static func raw(_ key: FieldKey, label: String, kind: FieldKind, writable: Bool, order: Int) -> FieldSpec {

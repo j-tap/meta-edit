@@ -54,9 +54,7 @@ struct FileRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(nsImage: file.icon)
-                .resizable()
-                .frame(width: 20, height: 20)
+            FilePreview(file: file, side: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text(file.name)
                     .lineLimit(1)

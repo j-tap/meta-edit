@@ -11,7 +11,7 @@ A file is described by a list of fields. Each field has:
 - `group`: the editor section that shows it (see below).
 - `kind`: `text`, `multiline`, `integer`, `boolean`, `date`, `list` (ordered strings, edited comma separated),
   `lines` (ordered strings edited one per line, for items that may contain commas, such as URLs), `image` (a picture: MIME type, size, a digest for comparing and a thumbnail for display;
-  the bytes stay in the file until they are exported or copied to other files).
+  the bytes stay in the file until they are exported or copied to other files), `block` (a binary record that can only be kept or removed as a whole).
   An `integer` field accepts only a whole number (or nothing); other input is marked and not staged.
 - `writable`: whether the provider can write it back. Read-only fields live in the Technical group.
 - `value`: present or absent. Absent means "no such tag in the file". An empty string is never stored:
@@ -31,10 +31,17 @@ Exif/IPTC/XMP, PDF Info, filesystem attributes. Several providers can serve one 
 | `video` | Video | QuickTime / MP4 fields: show, episode, long description, location, creation date. |
 | `document` | Document | PDF Info, Office core properties, EPUB OPF. |
 | `file` | File | Filesystem attributes available for any file. |
+| `credentials` | Content Credentials | The signed origin record (C2PA) of a file, see below. |
 | `technical` | Technical | Read-only facts: duration, bitrate, codec, dimensions, camera, page count, size, type. |
-| `raw` | All tags | Every tag of every container as the library sees it: ID3 frame ids, Vorbis keys, MP4 atoms, Exif/XMP names. Arbitrary tags can be added and removed here. |
+| `raw` | All tags | Every tag of every container as the library sees it: ID3 frame ids, Vorbis keys, MP4 atoms, Exif/XMP names, fields nested in XMP structures, PNG text chunks, JPEG comments and binary blocks. Arbitrary tags can be added and removed here. |
 
-The editor shows General, then the format groups that apply, then File, then Technical and All tags collapsed.
+The editor shows a preview, then General, then the format groups that apply, then File, Content Credentials, then Technical and All tags collapsed.
+
+## Preview
+
+The editor shows what the selection is, using the thumbnail the platform generates for the file type: the picture,
+the first page of a document, a video frame, a cover. One selected file gets a large preview; several get a
+scrolling strip with names. Rows of the file list show a small thumbnail. Without a thumbnail the file icon is shown.
 
 ## Fields per file type
 
@@ -179,6 +186,40 @@ candidate for a later provider.
 | whereFrom | lines | `com.apple.metadata:kMDItemWhereFroms`, shown by Finder as "Where from" | `user.xdg.origin.url` | `Zone.Identifier` stream, HostUrl |
 
 `name` is only editable with a single file selected. Technical shows path, size and type.
+
+## Content Credentials (C2PA)
+
+A signed origin record: who created the file and how. It is not Exif, IPTC or XMP. It lives in a JUMBF box (JPEG
+APP11, PNG `caBX`) holding CBOR and JSON values, so platform image libraries do not show it. JPEG and PNG are
+supported; other containers that can carry C2PA (HEIC, WebP, TIFF, MP4, PDF) are not read yet.
+
+Every text, number and boolean value in the claim and the assertions of each manifest is a field, labelled
+`assertion: path`, such as `c2pa.actions.v2: actions[0].softwareAgent.name`. A manifest other than the active one is
+prefixed `#2`, `#3`. Hashes, signatures and thumbnails have no field; they go when the whole record is removed.
+Removing the last value of a map or an array removes it too. The row `C2PA` removes the whole record.
+
+The signature covers the record and the bytes of the file. The app does not re-sign, so editing the record or
+anything else embedded in the file makes the signature invalid. The record itself is kept and still shows its
+history. Fields that do this carry a mark, and the editor warns while such a change is staged. The File group is
+exempt: names, dates and extended attributes are outside the signed bytes.
+
+## Clearing all metadata
+
+The Clear All Metadata command stages the removal of everything that can be removed from the selected files, for
+sending a file without private data. As with any edit, nothing changes until the file is saved.
+
+| Files | Removed | Kept |
+|---|---|---|
+| JPEG | Exif with GPS, maker notes and thumbnails, XMP, IPTC, C2PA, comments, other APP blocks, pictures after the main one (MPF, gain maps) | JFIF, ICC profile, Adobe colour transform, orientation |
+| PNG | text chunks, Exif, XMP, C2PA, `tIME`, unknown ancillary chunks, data after the end | chunks that affect rendering, orientation |
+| HEIC, HEIF | Exif and XMP items and top-level `uuid` boxes, overwritten with zeros; the write fails if anything identifying remains | image data and rotation |
+| audio and video TagLib can write | all tags and pictures | |
+| MP4 family and MOV | also `udta` and `meta` boxes, overwritten with zeros, and the dates of the movie and its tracks | timed metadata tracks inside the media data |
+| any file | Finder tags, Finder comment, "where from" | name and dates, which the file system needs |
+
+Any other file is not cleaned completely: PDF and Office documents, TIFF (ImageIO keeps camera tags), GIF, WebP and
+formats that are read only. It loses its file attributes and the fields that can be written, and the user is told
+which files these are before saving. A format joins the table above only once a test proves the result clean.
 
 ## Write rules
 

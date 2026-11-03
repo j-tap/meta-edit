@@ -18,9 +18,11 @@ struct EditorView: View {
             let groups = SelectionFields.compute(files)
             VStack(spacing: 0) {
                 EditorHeader(files: files)
+                SignatureNotice(files: files)
                 Divider()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
+                        PreviewSection(files: files)
                         ForEach(groups) { group in
                             FieldSectionView(group: group, files: files, isExpanded: binding(for: group.group))
                         }
@@ -79,6 +81,28 @@ struct EditorHeader: View {
             }
         }
         .padding(16)
+    }
+}
+
+/// Says that a selected file carries a signature that edits invalidate. See docs/metadata-schema.md.
+struct SignatureNotice: View {
+    let files: [FileItem]
+
+    var body: some View {
+        if files.contains(where: \.stagedChangesBreakSignature) {
+            notice(tr("Saving will invalidate the signature of the origin record (C2PA)."), tint: .orange)
+        } else if files.contains(where: \.hasContentCredentials) {
+            notice(tr("Signed origin record (C2PA): changing embedded metadata invalidates the signature. Changes in the File group do not."), tint: .secondary)
+        }
+    }
+
+    private func notice(_ text: String, tint: Color) -> some View {
+        Label(text, systemImage: "signature")
+            .font(.caption)
+            .foregroundStyle(tint)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
     }
 }
 

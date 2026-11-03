@@ -10,7 +10,14 @@ struct FieldRow: View {
 
     private var key: FieldKey { field.spec.key }
     private var isEditable: Bool { field.spec.writable && files.allSatisfy(\.isWritable) }
-    private var currentText: String { field.displayValue?.displayText ?? "" }
+    private var currentText: String {
+        if field.spec.kind == .block { return field.displayValue == nil ? tr("Will be removed") : tr("Present in the file") }
+        return field.displayValue?.displayText ?? ""
+    }
+    /// Editing what the signature covers invalidates it. File attributes are outside the signed bytes.
+    private var breaksSignature: Bool {
+        isEditable && files.contains { $0.hasContentCredentials && $0.owners[key] == .imageIO }
+    }
     private var prompt: Text? { field.isMixed ? Text(tr("Multiple values")).italic() : nil }
 
     var body: some View {
@@ -55,8 +62,22 @@ struct FieldRow: View {
                 dateControl
             case .image:
                 CoverField(field: field, files: files)
+            case .block:
+                blockControl
             }
         }
+    }
+
+    private var blockControl: some View {
+        HStack {
+            Text(currentText).foregroundStyle(field.displayValue == nil ? .secondary : .primary)
+            if field.displayValue != nil {
+                Button(tr("Remove")) { state.stage(nil, for: key, in: files) }
+                    .controlSize(.small)
+                    .help(tr("Remove this block from the file"))
+            }
+        }
+        .padding(.top, 3)
     }
 
     private var boolControl: some View {
@@ -97,6 +118,11 @@ struct FieldRow: View {
 
     private var indicators: some View {
         HStack(spacing: 6) {
+            if breaksSignature {
+                Image(systemName: "signature")
+                    .foregroundStyle(field.isPending ? .orange : .secondary)
+                    .help(tr("Changing this field invalidates the signature of the file"))
+            }
             if field.isPending {
                 Button { state.revert(key, in: files) } label: {
                     Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(.orange)
@@ -104,7 +130,7 @@ struct FieldRow: View {
                 .buttonStyle(.plain)
                 .help(tr("Revert this field"))
             }
-            if field.isMixed, !field.mixedValues.isEmpty {
+            if field.isMixed, !field.mixedValues.isEmpty, field.spec.kind != .block {
                 Button { showValues.toggle() } label: {
                     Image(systemName: "info.circle")
                 }
@@ -117,7 +143,7 @@ struct FieldRow: View {
                     }
                 }
             }
-            if field.isMixed, isEditable, field.spec.kind != .image {
+            if field.isMixed, isEditable, field.spec.kind != .image, field.spec.kind != .block {
                 Button { state.stage(nil, for: key, in: files) } label: {
                     Image(systemName: "xmark.circle")
                 }

@@ -41,6 +41,10 @@ From the repository root: `make macos`, `make macos-dmg`, `make test-macos`.
     Exif, keeps IPTC, never re-encodes pixels. RAW formats are read-only.
   - File attributes: name (rename), created and modified dates, Finder tags with colours, Finder comment,
     "where from".
+- Previews through Quick Look: a thumbnail in each list row, a large preview for one selected file, a strip for several.
+- Content Credentials (C2PA) in JPEG and PNG: every value is editable, the whole record is removable, and fields that
+  invalidate the signature are marked. Saving through ImageIO no longer loses the record, comments or other unknown blocks.
+- Clear All Metadata for sending files privately; see "Clearing all metadata" in `docs/metadata-schema.md`.
 - Preserve modification date on save (setting), Save and Save All, quit guard for unsaved changes.
 
 Not yet: ExifTool integration, PDF and Office documents, Markdown front matter, rename from tags.
@@ -53,6 +57,8 @@ Not yet: ExifTool integration, PDF and Office documents, Markdown front matter, 
 - With the Command Line Tools alone, `xcrun` cannot report a platform path, so SwiftPM does not find the
   Testing framework and its macro plugin. `scripts/test.sh` detects that layout and passes the framework,
   plugin and rpath flags explicitly; with Xcode it runs plain `swift test`.
+- ImageIO drops JPEG APP11 and comments on write, so `ImageContainer` reads the original blocks and puts them back.
+  It parses JPEG segments and PNG chunks itself, because ImageIO does not expose them.
 - ImageIO writes an XMP packet only when the metadata carries an `iio:hasXMP` marker; the provider adds it.
   ImageIO also regenerates the IPTC IIM block from XMP and Exif on write, so IPTC-only values are mirrored
   into XMP before writing. When Exif and IPTC disagree, Exif wins, as in the Metadata Working Group rules.

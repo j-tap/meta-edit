@@ -10,6 +10,8 @@ only the tags change.
 
 ## Features
 
+- Clear all metadata in one click before sending a file: GPS, camera, author, AI and origin records (C2PA).
+- See what you are editing: thumbnails of pictures, documents and videos.
 - Music, photos, video and everything else in one window. Unknown formats still get name, dates, Finder tags
   and Finder comment.
 - Batch editing: select an album and set artist, genre or cover for all tracks. When files have different

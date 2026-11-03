@@ -31,6 +31,7 @@ struct MetadataError: LocalizedError {
 enum ProviderRegistry {
     static let tagLib = TagLibProvider()
     static let imageIO = ImageIOProvider()
+    static let quickTime = QuickTimeProvider()
     static let file = FileAttributesProvider()
 
     /// Providers for a file, in write order. The file attributes provider goes last because it may rename.
@@ -38,6 +39,7 @@ enum ProviderRegistry {
         var list: [any MetadataProvider] = []
         if tagLib.supports(url) { list.append(tagLib) }
         if imageIO.supports(url) { list.append(imageIO) }
+        if quickTime.supports(url) { list.append(quickTime) }
         list.append(file)
         return list
     }

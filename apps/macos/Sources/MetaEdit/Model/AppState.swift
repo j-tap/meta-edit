@@ -153,6 +153,23 @@ final class AppState {
         files.forEach { $0.revert(key) }
     }
 
+    var canClearSelected: Bool { !isSaving && selectedFiles.contains(where: \.isWritable) }
+
+    /// Stages the removal of all metadata of the selection. Says so when some files can lose only their
+    /// file attributes, because someone clearing files for privacy must not believe they are clean.
+    func clearSelected() {
+        let files = selectedFiles
+        files.forEach { $0.stageClearAll() }
+        showStatus(tr("Metadata marked for removal. Save to apply."))
+        let incomplete = files.filter { !$0.canClearEmbeddedMetadata }
+        guard !incomplete.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = tr("Embedded metadata can't be removed from %d of the selected files", incomplete.count)
+        alert.informativeText = tr("These files keep part of their embedded metadata and will not be fully cleaned: %@", incomplete.map(\.name).joined(separator: ", "))
+        alert.runModal()
+    }
+
     // MARK: Saving
 
     func requestSave(_ candidates: [FileItem]) {

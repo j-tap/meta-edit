@@ -41,6 +41,7 @@ Field names the three apps must use. File group names follow what the platform f
 | group photo | Photo | Фото | Foto | 照片 |
 | group video | Video | Видео | Vídeo | 视频 |
 | group file | File | Файл | Archivo | 文件 |
+| group credentials | Content Credentials | Учётные данные контента | Credenciales de contenido | 内容凭证 |
 | group technical | Technical | Технические данные | Datos técnicos | 技术信息 |
 | group raw | All tags | Все теги | Todas las etiquetas | 全部标签 |
 | title | Title | Название | Título | 标题 |

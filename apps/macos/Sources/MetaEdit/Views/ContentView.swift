@@ -21,6 +21,9 @@ struct ContentView: View {
                     .help(tr("Remove from list"))
             }
             ToolbarItemGroup(placement: .primaryAction) {
+                Button { state.clearSelected() } label: { Label(tr("Clear All Metadata"), systemImage: "eraser") }
+                    .disabled(!state.canClearSelected)
+                    .help(tr("Mark all metadata of the selected files for removal. Nothing changes until you save."))
                 Button { state.saveSelected() } label: { Label(tr("Save"), systemImage: "square.and.arrow.down") }
                     .disabled(!state.canSaveSelected)
                     .help(tr("Save selected files (%@)", Shortcut.save.symbols))

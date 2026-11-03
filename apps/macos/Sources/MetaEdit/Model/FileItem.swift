@@ -21,6 +21,8 @@ final class FileItem: Identifiable {
     /// Staged changes. A key present with a nil value means "remove this tag".
     private(set) var staged: [FieldKey: FieldValue?] = [:]
     private(set) var isWritable = true
+    /// Grows with every read of the file, so a preview knows when to refresh.
+    private(set) var revision = 0
     var error: String?
 
     init(url: URL) {
@@ -91,6 +93,7 @@ final class FileItem: Identifiable {
         owners = snapshot.owners
         values = snapshot.values
         isWritable = snapshot.isWritable
+        revision += 1
         error = snapshot.error
         // A staged value the file already holds is no longer a change, e.g. after a save that failed halfway.
         staged = staged.filter { key, value in value != values[key] }
@@ -115,6 +118,24 @@ final class FileItem: Identifiable {
             staged.removeValue(forKey: key)
         } else {
             staged[key] = .some(normalized)
+        }
+    }
+
+    /// Whether the file holds a signed origin record.
+    var hasContentCredentials: Bool { supports(.container(ImageContainer.c2paName)) }
+
+    /// Whether saving the staged changes would invalidate the signature. See "Content Credentials" in docs/metadata-schema.md.
+    var stagedChangesBreakSignature: Bool {
+        hasContentCredentials && staged.keys.contains { owners[$0] == .imageIO }
+    }
+
+    /// Whether Clear All Metadata reaches inside this file, and not only its file attributes.
+    var canClearEmbeddedMetadata: Bool { spec(for: .embeddedMetadata)?.writable == true }
+
+    /// Stages the removal of everything removable. The name and the dates stay: the file system needs them.
+    func stageClearAll() {
+        for spec in specs where spec.writable && spec.key != FileField.name.key && !FileAttributesProvider.dateKeys.contains(spec.key) {
+            stage(nil, for: spec.key)
         }
     }
 

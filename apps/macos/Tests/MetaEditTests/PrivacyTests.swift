@@ -1,0 +1,779 @@
+import CoreGraphics
+import CryptoKit
+import Foundation
+import ImageIO
+import Testing
+@testable import MetaEdit
+
+/// C2PA, blocks ImageIO does not show, Clear All Metadata and previews.
+/// Results are checked with ExifTool when it is installed, because it reads the files independently of the app.
+@Suite(.serialized)
+@MainActor
+final class PrivacyTests {
+    private let tempDir: URL
+    private static let softwareAgent = "c2pa.actions.v2: actions[0].softwareAgent.name"
+    private static let generator = "c2pa.claim.v2: claim_generator_info[0].name"
+    private static let author = "stds.schema-org.CreativeWork: author[0].name"
+
+    init() throws {
+        tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("metaedit-privacy-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: tempDir)
+    }
+
+    private func copy(_ name: String, as newName: String? = nil) throws -> URL {
+        let destination = tempDir.appendingPathComponent(newName ?? name)
+        try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent(name), to: destination)
+        return destination
+    }
+
+    private func load(_ url: URL) -> FileItem {
+        let item = FileItem(url: url)
+        item.load()
+        return item
+    }
+
+    private func save(_ item: FileItem) async throws {
+        try await item.save(preserveModificationDate: true, onlyWhereEmpty: [])
+    }
+
+    // MARK: Synthetic files
+
+    private func box(_ type: String, _ payload: Data) -> Data {
+        var data = Data()
+        BigEndian.append(UInt32(payload.count + 8), to: &data)
+        return data + Data(type.utf8) + payload
+    }
+
+    private func superbox(_ label: String, _ children: [Data]) -> Data {
+        // Type, flags with "label present" and "requestable", the label.
+        let description = Data(repeating: 0x11, count: 16) + Data([0x03]) + Data(label.utf8) + Data([0])
+        return box("jumb", box("jumd", description) + children.reduce(Data(), +))
+    }
+
+    private func text(_ string: String) -> CBOR { .text(string) }
+
+    private func map(_ entries: [(String, CBOR)]) -> CBOR {
+        .map(entries.map { CBOR.Entry(key: .text($0.0), value: $0.1) })
+    }
+
+    /// A manifest store shaped like the ones OpenAI and Google write. `padding` makes it larger than a JPEG segment.
+    private func store(padding: Int = 0) throws -> Data {
+        let actions = map([("actions", .array([map([
+            ("action", text("c2pa.created")),
+            ("softwareAgent", map([("name", text("gpt-image")), ("version", text("2.0"))])),
+            ("digitalSourceType", text("http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia")),
+            ("when", .tagged(0, text("2026-08-01T16:26:16Z"))),
+        ])]))])
+        let hash = map([("name", text("jumbf manifest")), ("hash", .bytes(Data(repeating: 7, count: 32)))])
+        let claim = map([
+            ("claim_generator_info", .array([map([("name", text("OpenAI Media Service API"))])])),
+            ("instanceID", text("xmp:iid:1")),
+            ("signature", text("self#jumbf=c2pa.signature")),
+            ("assertions", .array([map([("url", text("self#jumbf=c2pa.assertions/c2pa.actions.v2"))])])),
+            ("pad", .bytes(Data(repeating: 9, count: padding))),
+        ])
+        let creativeWork = try JSONSerialization.data(withJSONObject: ["author": [["name": "Private Person"]]])
+        return superbox("c2pa", [superbox("urn:uuid:1", [
+            superbox("c2pa.assertions", [
+                superbox("c2pa.actions.v2", [box("cbor", actions.encoded)]),
+                superbox("c2pa.hash.data", [box("cbor", hash.encoded)]),
+                superbox("stds.schema-org.CreativeWork", [box("json", creativeWork)]),
+            ]),
+            superbox("c2pa.claim.v2", [box("cbor", claim.encoded)]),
+            superbox("c2pa.signature", [box("cbor", Data([0x40]))]),
+        ])])
+    }
+
+    private func signedJPEG(padding: Int = 0, comment: String? = nil) throws -> URL {
+        var image = try Data(contentsOf: ProviderTests.fixtures.appendingPathComponent("sample.jpg"))
+        var addition = Data()
+        let jumbf = try store(padding: padding)
+        var payload = jumbf.dropFirst(8)
+        var sequence: UInt32 = 1
+        repeat {
+            var body = Data([0x4A, 0x50, 0, 1])
+            BigEndian.append(sequence, to: &body)
+            body.append(jumbf.prefix(8))
+            body.append(payload.prefix(60000))
+            addition.append(contentsOf: [0xFF, 0xEB])
+            BigEndian.append(UInt16(body.count + 2), to: &addition)
+            addition.append(body)
+            payload = payload.dropFirst(60000)
+            sequence += 1
+        } while !payload.isEmpty
+        if let comment {
+            addition.append(contentsOf: [0xFF, 0xFE])
+            BigEndian.append(UInt16(comment.utf8.count + 2), to: &addition)
+            addition.append(Data(comment.utf8))
+        }
+        image.insert(contentsOf: addition, at: 2)
+        let url = tempDir.appendingPathComponent("signed-\(UUID().uuidString.prefix(6)).jpg")
+        try image.write(to: url)
+        return url
+    }
+
+    private func pngChunk(_ type: String, _ body: Data) -> Data {
+        var data = Data()
+        BigEndian.append(UInt32(body.count), to: &data)
+        let typed = Data(type.utf8) + body
+        data.append(typed)
+        var crc: UInt32 = 0xFFFF_FFFF
+        for byte in typed {
+            crc ^= UInt32(byte)
+            for _ in 0..<8 { crc = crc & 1 == 1 ? 0xEDB8_8320 ^ (crc >> 1) : crc >> 1 }
+        }
+        BigEndian.append(~crc, to: &data)
+        return data
+    }
+
+    /// `sample.png` with chunks added right after the header.
+    private func png(adding chunks: Data) throws -> URL {
+        var image = try Data(contentsOf: ProviderTests.fixtures.appendingPathComponent("sample.png"))
+        image.insert(contentsOf: chunks, at: 33)
+        let url = tempDir.appendingPathComponent("png-\(UUID().uuidString.prefix(6)).png")
+        try image.write(to: url)
+        return url
+    }
+
+    private func signedPNG() throws -> URL {
+        try png(adding: pngChunk("caBX", try store()))
+    }
+
+    // MARK: ExifTool
+
+    private static let exifTool = ["/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"].first { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// `Group:Tag = value` lines ExifTool sees, without what describes the file rather than its content.
+    private func exifTags(_ url: URL) throws -> [String]? {
+        guard let tool = Self.exifTool else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = ["-a", "-G1", "-s", "-u", url.path]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(decoding: output, as: UTF8.self).split(separator: "\n").map(String.init)
+            .filter { !$0.hasPrefix("[ExifTool]") && !$0.hasPrefix("[System]") && !$0.hasPrefix("[File]") && !$0.hasPrefix("[Composite]") }
+    }
+
+    private func runExifTool(_ arguments: [String], _ url: URL) throws -> Bool {
+        guard let tool = Self.exifTool else { return false }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = ["-q", "-overwrite_original"] + arguments + [url.path]
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
+    private static let privateTerms = [
+        "SecretCam", "SN123", "55.75", "55 deg", "37 deg", "Private Person", "hello comment", "secret text",
+        "2019:01:02", "2019-01-02", "Secret Title", "gpt-image", "OpenAI", "Moscow",
+    ]
+
+    private func leaks(in tags: [String]) -> [String] {
+        tags.filter { line in Self.privateTerms.contains { line.localizedCaseInsensitiveContains($0) } }
+    }
+
+    private func pixels(_ url: URL) throws -> Data {
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        return try #require(image.dataProvider?.data) as Data
+    }
+
+    // MARK: CBOR and JUMBF
+
+    @Test func cborKeepsTheFormOfValues() throws {
+        let value: CBOR = .array([
+            .unsigned(1), .unsigned(70000), .negative(9), .bool(true), .null, .undefined,
+            .float16(0x3E00), .float32(1.5), .float64(2.25), .bytes(Data([1, 2])), .text("привет"),
+            .tagged(0, .text("2026")), map([("a", .array([]))]),
+        ])
+        let encoded = value.encoded
+        #expect(try CBOR.decode(encoded).encoded == encoded)
+    }
+
+    @Test func cborReadsIndefiniteLengths() throws {
+        // [_ "ab" as chunks, {_ "k": 1}]
+        let data = Data([0x82, 0x7F, 0x61, 0x61, 0x61, 0x62, 0xFF, 0xBF, 0x61, 0x6B, 0x01, 0xFF])
+        guard case .array(let items) = try CBOR.decode(data), case .text("ab") = items[0], case .map(let entries) = items[1] else {
+            Issue.record("wrong structure")
+            return
+        }
+        #expect(entries.count == 1)
+    }
+
+    @Test func damagedDataIsRefusedWithoutCrashing() throws {
+        #expect(throws: (any Error).self) { try CBOR.decode(Data([0x9B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])) }
+        #expect(throws: (any Error).self) { try CBOR.decode(Data(repeating: 0x81, count: 200_000)) }
+        #expect(throws: (any Error).self) { try CBOR.decode(Data([0x7A, 0xFF, 0xFF, 0xFF, 0xFF])) }
+        #expect(throws: (any Error).self) { try JUMBFBox.parse(Data([0, 0, 0, 200, 0x6A, 0x75, 0x6D, 0x62])) }
+        #expect(C2PAStore(Data([1, 2, 3])) == nil)
+        // A valid store cut at every length must never crash the parser.
+        let whole = try store()
+        for length in stride(from: 0, to: whole.count, by: 7) { _ = C2PAStore(whole.prefix(length))?.leaves }
+        let jpeg = try Data(contentsOf: signedJPEG())
+        for length in stride(from: 0, to: min(jpeg.count, 3000), by: 11) { _ = ImageContainer(jpeg.prefix(length))?.serialized }
+        let png = try Data(contentsOf: signedPNG())
+        for length in stride(from: 0, to: min(png.count, 3000), by: 11) { _ = ImageContainer(png.prefix(length))?.serialized }
+    }
+
+    // MARK: Reading C2PA
+
+    @Test func c2paValuesAreFieldsForJPEGAndPNG() throws {
+        for url in [try signedJPEG(), try signedPNG()] {
+            let item = load(url)
+            #expect(item.hasContentCredentials)
+            #expect(item.values[.c2pa(Self.softwareAgent)] == .text("gpt-image"))
+            #expect(item.values[.c2pa(Self.generator)] == .text("OpenAI Media Service API"))
+            #expect(item.values[.c2pa(Self.author)] == .text("Private Person"))
+            #expect(item.values[.c2pa("c2pa.actions.v2: actions[0].digitalSourceType")]?.displayText.hasSuffix("trainedAlgorithmicMedia") == true)
+            #expect(item.values[.c2pa("c2pa.actions.v2: actions[0].when")] == .text("2026-08-01T16:26:16Z"))
+            let labels = item.specs.compactMap { spec -> String? in
+                if case .c2pa(let label) = spec.key { return label }
+                return nil
+            }
+            #expect(!labels.contains { $0.contains("hash") || $0.contains("signature") || $0.contains("assertions[") || $0.contains("pad") })
+            #expect(item.spec(for: .c2pa(Self.softwareAgent))?.group == .credentials)
+        }
+    }
+
+    @Test func aRecordOverSeveralJPEGSegmentsIsReadWhole() throws {
+        let item = load(try signedJPEG(padding: 200_000))
+        #expect(item.values[.c2pa(Self.generator)] == .text("OpenAI Media Service API"))
+    }
+
+    // MARK: Editing C2PA
+
+    @Test func editingAC2PAValueKeepsTheRestOfTheFile() async throws {
+        for url in [try signedJPEG(padding: 130_000), try signedPNG()] {
+            let before = try pixels(url)
+            let item = load(url)
+            item.stage(.text("Мой редактор"), for: .c2pa(Self.softwareAgent))
+            #expect(item.stagedChangesBreakSignature)
+            try await save(item)
+            let reread = load(url)
+            #expect(reread.values[.c2pa(Self.softwareAgent)] == .text("Мой редактор"))
+            #expect(reread.values[.c2pa(Self.generator)] == .text("OpenAI Media Service API"))
+            #expect(reread.values[.c2pa(Self.author)] == .text("Private Person"))
+            #expect(try pixels(url) == before)
+            if let tags = try exifTags(url) {
+                #expect(tags.contains { $0.contains("Мой редактор") }, "\(tags)")
+            }
+        }
+    }
+
+    @Test func removingAC2PAValueDropsWhatBecomesEmpty() async throws {
+        let url = try signedPNG()
+        let item = load(url)
+        item.stage(nil, for: .c2pa(Self.author))
+        item.stage(nil, for: .c2pa(Self.softwareAgent))
+        try await save(item)
+        let reread = load(url)
+        #expect(reread.values[.c2pa(Self.author)] == nil)
+        #expect(reread.values[.c2pa(Self.softwareAgent)] == nil)
+        #expect(reread.values[.c2pa("c2pa.actions.v2: actions[0].softwareAgent.version")] == .text("2.0"))
+        #expect(reread.hasContentCredentials)
+    }
+
+    @Test func integersKeepTheirTypeAndBadValuesFail() async throws {
+        let leaf = CBOR.map([CBOR.Entry(key: .text("n"), value: .unsigned(5))])
+        var store = try #require(C2PAStore(superbox("c2pa", [superbox("m", [
+            superbox("c2pa.assertions", [superbox("x", [box("cbor", leaf.encoded)])]),
+        ])])))
+        #expect(store.leaves.first?.kind == .integer)
+        try store.apply(["x: n": .text("-4")])
+        #expect(store.leaves.first?.value == .text("-4"))
+        #expect(throws: (any Error).self) { try store.apply(["x: n": .text("abc")]) }
+    }
+
+    @Test func wholeRecordCanBeRemoved() async throws {
+        for url in [try signedJPEG(padding: 130_000), try signedPNG()] {
+            let item = load(url)
+            item.stage(nil, for: .container(ImageContainer.c2paName))
+            try await save(item)
+            let reread = load(url)
+            #expect(!reread.hasContentCredentials)
+            #expect(try #require(ImageContainer(Data(contentsOf: url))).items.allSatisfy { $0.kind != "EB" && $0.kind != "caBX" })
+            #expect(!(try Data(contentsOf: url)).contains(Data("Private Person".utf8)))
+        }
+    }
+
+    // MARK: Keeping the record
+
+    /// The bug that started this: saving a JPEG through ImageIO lost the record.
+    @Test func editingATitleKeepsTheRecord() async throws {
+        for url in [try signedJPEG(padding: 130_000, comment: "keep me"), try signedPNG()] {
+            let before = try pixels(url)
+            let item = load(url)
+            item.stage(.text("Новый заголовок"), for: .general(.title))
+            #expect(item.stagedChangesBreakSignature)
+            try await save(item)
+            let reread = load(url)
+            #expect(reread.values[.general(.title)] == .text("Новый заголовок"))
+            #expect(reread.values[.c2pa(Self.softwareAgent)] == .text("gpt-image"))
+            #expect(try pixels(url) == before)
+            if url.pathExtension == "jpg" { #expect(reread.values[.container("JPEG Comment")] == .text("keep me")) }
+        }
+    }
+
+    @Test func fileAttributesDoNotTouchTheSignature() async throws {
+        let url = try signedJPEG()
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.list(["Red"]), for: FileField.tags.key)
+        item.stage(.text("note"), for: FileField.comment.key)
+        #expect(!item.stagedChangesBreakSignature)
+        try await save(item)
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    @Test func editingOneBlockLeavesOtherBytesAlone() async throws {
+        let url = try signedJPEG(comment: "old")
+        let before = try #require(ImageContainer(Data(contentsOf: url)))
+        let item = load(url)
+        item.stage(.text("new"), for: .container("JPEG Comment"))
+        try await save(item)
+        let after = try #require(ImageContainer(Data(contentsOf: url)))
+        #expect(after.tail == before.tail)
+        #expect(after.items.first { $0.name == ImageContainer.c2paName }?.body == before.items.first { $0.name == ImageContainer.c2paName }?.body)
+        #expect(load(url).values[.container("JPEG Comment")] == .text("new"))
+    }
+
+    // MARK: Other hidden fields
+
+    @Test func pngTextChunksAreEditable() async throws {
+        let ztxt = Data("Comment".utf8) + Data([0, 0]) + Data([0x78, 0x9C, 0x2B, 0x4E, 0x4D, 0x2E, 0x4A, 0x2D, 0x51, 0x28, 0x49, 0xAD, 0x28, 0x01, 0x00, 0x16, 0x36, 0x04, 0x5F])
+        let url = try png(adding:
+            pngChunk("tEXt", Data("parameters".utf8) + Data([0]) + Data("a cat, seed 42".utf8))
+            + pngChunk("iTXt", Data("Note".utf8) + Data([0, 0, 0, 0, 0]) + Data("привет".utf8))
+            + pngChunk("zTXt", ztxt)
+            + pngChunk("tIME", Data([7, 0xEA, 1, 1, 0, 0, 0])))
+        let before = try pixels(url)
+        let item = load(url)
+        #expect(item.values[.container("PNG parameters")] == .text("a cat, seed 42"))
+        #expect(item.values[.container("PNG Note")] == .text("привет"))
+        #expect(item.values[.container("PNG Comment")] == .text("secret text"))
+        #expect(item.spec(for: .container("PNG tIME"))?.kind == .block)
+
+        item.stage(.text("собака"), for: .container("PNG parameters"))
+        item.stage(nil, for: .container("PNG Note"))
+        item.stage(nil, for: .container("PNG tIME"))
+        try await save(item)
+
+        let reread = load(url)
+        #expect(reread.values[.container("PNG parameters")] == .text("собака"))
+        #expect(reread.values[.container("PNG Note")] == nil)
+        #expect(reread.spec(for: .container("PNG tIME")) == nil)
+        #expect(try pixels(url) == before)
+        // ExifTool checks chunk CRCs and reports a bad one.
+        if let tags = try exifTags(url) { #expect(!tags.contains { $0.contains("Warning") }, "\(tags)") }
+    }
+
+    @Test func jpegBlocksAreShownAndRemovable() async throws {
+        let url = try copy("rich.jpg", as: "blocks.jpg")
+        let item = load(url)
+        #expect(item.spec(for: .container("JPEG Exif"))?.kind == .block)
+        let before = try pixels(url)
+        item.stage(nil, for: .container("JPEG Exif"))
+        try await save(item)
+        let reread = load(url)
+        #expect(reread.spec(for: .container("JPEG Exif")) == nil)
+        #expect(try pixels(url) == before)
+    }
+
+    @Test func nestedXMPValuesAreFields() async throws {
+        let url = try copy("sample.jpg", as: "nested.jpg")
+        guard try runExifTool(["-XMP-xmpMM:HistorySoftwareAgent=TestAgent 1.0", "-XMP-xmpMM:HistoryAction=created",
+                               "-XMP-iptcExt:DigitalSourceType=http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"], url) else { return }
+        let item = load(url)
+        let agent = FieldKey.xmp("xmpMM:History[0].softwareAgent")
+        #expect(item.values[agent] == .text("TestAgent 1.0"), "\(item.specs.map(\.label))")
+        #expect(item.values[.xmp("Iptc4xmpExt:DigitalSourceType")]?.displayText.hasSuffix("trainedAlgorithmicMedia") == true)
+        item.stage(.text("Other 2.0"), for: agent)
+        try await save(item)
+        let reread = load(url)
+        #expect(reread.values[agent] == .text("Other 2.0"))
+        #expect(reread.values[.xmp("xmpMM:History[0].action")] == .text("created"))
+        #expect(try exifTags(url)?.contains { $0.contains("HistorySoftwareAgent") && $0.contains("Other 2.0") } == true)
+    }
+
+    @Test func listsInOtherNamespacesCanBeEdited() async throws {
+        let url = try copy("sample.jpg", as: "ns.jpg")
+        guard try runExifTool(["-XMP-iptcExt:PersonInImage=Anna", "-XMP-iptcExt:PersonInImage=Boris"], url) else { return }
+        let key = FieldKey.xmp("Iptc4xmpExt:PersonInImage")
+        let item = load(url)
+        #expect(item.values[key] == .list(["Anna", "Boris"]))
+        item.stage(.list(["Vera"]), for: key)
+        try await save(item)
+        #expect(load(url).values[key] == .list(["Vera"]))
+    }
+
+    @Test func iptcRowsWithAnXMPCounterpartAreEditable() async throws {
+        let url = try copy("sample.jpg", as: "iptc.jpg")
+        guard try runExifTool(["-IPTC:City=Moscow"], url) else { return }
+        let key = FieldKey.iptc(kCGImagePropertyIPTCCity as String)
+        let item = load(url)
+        #expect(item.spec(for: key)?.writable == true)
+        item.stage(.text("Kazan"), for: key)
+        try await save(item)
+        let reread = load(url)
+        #expect(reread.values[key] == .text("Kazan"))
+        #expect(reread.values[ImageField.city.key] == .text("Kazan"))
+    }
+
+    // MARK: Clearing
+
+    private let identifying = [
+        "-GPSLatitude=55.75", "-GPSLatitudeRef=N", "-GPSLongitude=37.61", "-GPSLongitudeRef=E", "-Make=SecretCam", "-Model=M1",
+        "-SerialNumber=SN123", "-Artist=Private Person", "-XMP-dc:Creator=Private Person", "-XMP-dc:Title=Secret Title",
+        "-UserComment=hello comment", "-DateTimeOriginal=2019:01:02 03:04:05",
+    ]
+
+    private func expectClean(_ url: URL, file: Comment) throws {
+        guard let tags = try exifTags(url) else { return }
+        #expect(leaks(in: tags).isEmpty, "\(file): \(leaks(in: tags))")
+    }
+
+    @Test func clearingImagesLeavesNothingIdentifying() async throws {
+        for name in ["sample.jpg", "rich.jpg", "sample.png", "sample.heic"] {
+            let url = try copy(name, as: "clear-\(name)")
+            guard try runExifTool(identifying, url) else { return }
+            let before = try pixels(url)
+            let item = load(url)
+            #expect(item.canClearEmbeddedMetadata, "\(name)")
+            item.stageClearAll()
+            try await save(item)
+            try expectClean(url, file: "\(name)")
+            #expect(try pixels(url) == before, "\(name)")
+            #expect(item.error == nil, "\(name): \(item.error ?? "")")
+        }
+    }
+
+    @Test func clearingRemovesHiddenBlocksToo() async throws {
+        let jpeg = try signedJPEG(padding: 130_000, comment: "hello comment")
+        let png = try png(adding: pngChunk("caBX", try store()) + pngChunk("tEXt", Data("parameters".utf8) + Data([0]) + Data("secret text".utf8)))
+        for url in [jpeg, png] {
+            let item = load(url)
+            item.stageClearAll()
+            try await save(item)
+            let bytes = try Data(contentsOf: url)
+            for term in ["Private Person", "gpt-image", "OpenAI", "hello comment", "secret text"] {
+                #expect(!bytes.contains(Data(term.utf8)), "\(url.lastPathComponent): \(term)")
+            }
+            #expect(!load(url).hasContentCredentials)
+        }
+    }
+
+    @Test func clearingKeepsOrientationAndColorProfile() async throws {
+        let jpeg = try copy("sample.jpg", as: "turned.jpg")
+        guard try runExifTool(["-Orientation#=6", "-Make=SecretCam"] + [], jpeg) else { return }
+        let item = load(jpeg)
+        item.stageClearAll()
+        try await save(item)
+        let source = try #require(CGImageSourceCreateWithURL(jpeg as CFURL, nil))
+        let properties = try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        #expect(properties[kCGImagePropertyOrientation] as? Int == 6)
+        try expectClean(jpeg, file: "turned")
+
+        var image = try Data(contentsOf: ProviderTests.fixtures.appendingPathComponent("sample.jpg"))
+        let profile = Data([0xFF, 0xE2, 0x00, 0x12]) + Data("ICC_PROFILE\0".utf8) + Data([1, 1, 0, 0])
+        image.insert(contentsOf: profile, at: 2)
+        var container = try #require(ImageContainer(image))
+        container.removeAllMetadata(orientation: 1)
+        #expect(container.items.contains { $0.body.starts(with: Data("ICC_PROFILE\0".utf8)) })
+    }
+
+    @Test func clearingDropsPicturesAfterTheMainOne() throws {
+        var image = try Data(contentsOf: ProviderTests.fixtures.appendingPathComponent("sample.jpg"))
+        let main = image.count
+        image.append(Data("SECOND IMAGE WITH METADATA".utf8))
+        var container = try #require(ImageContainer(image))
+        container.removeAllMetadata(orientation: 1)
+        let cleaned = container.serialized
+        #expect(!cleaned.contains(Data("SECOND IMAGE".utf8)))
+        #expect(cleaned.count <= main)
+        #expect(CGImageSourceCreateWithData(cleaned as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) } != nil)
+    }
+
+    @Test func clearingAudioRemovesTagsAndEveryPicture() async throws {
+        for name in ["sample.mp3", "sample.flac", "sample.m4a", "sample.ogg", "sample.opus", "sample.wav", "sample.aiff", "sample.mkv"] {
+            let url = try copy(name, as: "clear-\(name)")
+            let item = load(url)
+            item.stage(.text("Secret Title"), for: .general(.title))
+            try await save(item)
+            let tagged = load(url)
+            tagged.stageClearAll()
+            try await save(tagged)
+            let reread = load(url)
+            #expect(reread.values[.general(.title)] == nil, "\(name)")
+            #expect(reread.values[.general(.cover)] == nil, "\(name)")
+            let rawValues = reread.specs.filter { if case .tagLibProperty = $0.key { return reread.values[$0.key] != nil }; return false }
+            #expect(rawValues.isEmpty, "\(name): \(rawValues.map(\.label))")
+            try expectClean(url, file: "\(name)")
+        }
+    }
+
+    @Test func clearingMoviesRemovesLocationAndDates() async throws {
+        for name in ["sample.mp4", "sample.mov"] {
+            let url = try copy(name, as: "clear-\(name)")
+            guard try runExifTool([
+                "-QuickTime:GPSCoordinates=55.75, 37.61", "-QuickTime:Make=SecretCam", "-QuickTime:Title=Secret Title",
+                "-QuickTime:CreateDate=2019:01:02 03:04:05", "-QuickTime:TrackCreateDate=2019:01:02 03:04:05",
+            ], url) else { return }
+            let tagsBefore = try #require(try exifTags(url))
+            #expect(!leaks(in: tagsBefore).isEmpty, "\(name): nothing to remove")
+            let size = try Data(contentsOf: url).count
+            let item = load(url)
+            #expect(item.canClearEmbeddedMetadata)
+            item.stageClearAll()
+            try await save(item)
+            try expectClean(url, file: "\(name)")
+            let bytes = try Data(contentsOf: url)
+            #expect(!bytes.contains(Data("SecretCam".utf8)), "\(name)")
+            #expect(bytes.count <= size, "\(name)")
+            // The movie must still be a movie.
+            let tags = try #require(try exifTags(url))
+            #expect(tags.contains { $0.contains("ImageWidth") }, "\(name)")
+            #expect(!tags.contains { $0.contains("Warning") || $0.contains("Error") }, "\(name): \(tags)")
+        }
+    }
+
+    @Test func clearingRemovesFileAttributesButKeepsNameAndDates() async throws {
+        let url = try copy("sample.txt", as: "attributes.txt")
+        let item = load(url)
+        item.stage(.list(["Red"]), for: FileField.tags.key)
+        item.stage(.text("private"), for: FileField.comment.key)
+        item.stage(.list(["https://private.example"]), for: FileField.whereFrom.key)
+        try await save(item)
+        let created = item.values[FileField.created.key]
+
+        item.stageClearAll()
+        #expect(item.staged[FileField.name.key] == nil)
+        #expect(item.staged[FileField.created.key] == nil)
+        #expect(item.staged[FileField.modified.key] == nil)
+        try await save(item)
+
+        let reread = load(url)
+        #expect(reread.values[FileField.tags.key] == nil)
+        #expect(reread.values[FileField.comment.key] == nil)
+        #expect(reread.values[FileField.whereFrom.key] == nil)
+        #expect(reread.name == "attributes.txt")
+        #expect(reread.values[FileField.created.key] == created)
+    }
+
+    @Test func clearIsStagedAndRevertable() async throws {
+        let url = try signedJPEG()
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stageClearAll()
+        #expect(item.isDirty)
+        #expect(try Data(contentsOf: url) == before)
+        item.revertAll()
+        #expect(!item.isDirty)
+    }
+
+    @Test func formatsThatCannotBeClearedSaySo() throws {
+        #expect(!load(try copy("sample.pdf", as: "doc.pdf")).canClearEmbeddedMetadata)
+        #expect(!load(try copy("sample.txt", as: "doc.txt")).canClearEmbeddedMetadata)
+        #expect(!load(try copy("sample.tiff", as: "doc.tiff")).canClearEmbeddedMetadata)
+    }
+
+    @Test func clearAllHasNoRowOfItsOwn() throws {
+        let item = load(try copy("sample.jpg", as: "row.jpg"))
+        #expect(item.supports(.embeddedMetadata))
+        #expect(!SelectionFields.compute([item]).flatMap(\.fields).contains { $0.spec.key == .embeddedMetadata })
+    }
+
+    // MARK: Previews
+
+    @Test func previewsExistForDifferentKinds() async throws {
+        for name in ["sample.jpg", "sample.png", "sample.pdf", "sample.txt", "sample.mp4"] {
+            let image = await Thumbnails.image(for: try copy(name, as: "preview-\(name)"), revision: 1, side: 64, scale: 2)
+            #expect(image != nil, "\(name)")
+        }
+    }
+
+    // MARK: What the signature covers
+
+    private func digest(_ data: Data, length: Int) -> Data {
+        switch length {
+        case 48: return Data(SHA384.hash(data: data))
+        case 64: return Data(SHA512.hash(data: data))
+        default: return Data(SHA256.hash(data: data))
+        }
+    }
+
+    private func mapValue(_ value: CBOR?, _ key: String) -> CBOR? {
+        var current = value
+        while case .tagged(_, let inner)? = current { current = inner }
+        guard case .map(let entries)? = current else { return nil }
+        for entry in entries {
+            if case .text(key) = entry.key { return entry.value }
+        }
+        return nil
+    }
+
+    /// The checks a verifier makes before it looks at the signature, without a certificate or a trust list:
+    /// whether the hash of the file matches the record, and whether the hashes in the claim match the assertions.
+    private func bindingStatus(_ url: URL) throws -> (fileMatches: Bool, assertionsMatch: Bool, checked: Int)? {
+        let file = try Data(contentsOf: url)
+        guard let body = ImageContainer(file)?.items.first(where: { $0.name == ImageContainer.c2paName })?.body,
+              let manifest = try JUMBFBox.parse(body).first?.children?.last(where: { $0.type == "jumb" }) else { return nil }
+        let parts = manifest.children ?? []
+        guard let assertions = parts.first(where: { $0.label == "c2pa.assertions" })?.children,
+              let hashBox = assertions.first(where: { $0.label == "c2pa.hash.data" })?.children?.first(where: { $0.type == "cbor" }),
+              let claimBox = parts.first(where: { $0.label?.hasPrefix("c2pa.claim") == true })?.children?.first(where: { $0.type == "cbor" }) else { return nil }
+
+        let binding = try CBOR.decode(hashBox.payload)
+        guard case .bytes(let expected)? = mapValue(binding, "hash") else { return nil }
+        var ranges: [Range<Int>] = []
+        if case .array(let items)? = mapValue(binding, "exclusions") {
+            for item in items {
+                guard case .unsigned(let start)? = mapValue(item, "start"), case .unsigned(let length)? = mapValue(item, "length") else { continue }
+                ranges.append(Int(start)..<Int(start + length))
+            }
+        }
+        var hashed = Data()
+        var position = 0
+        for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) where range.lowerBound <= file.count {
+            if range.lowerBound > position { hashed.append(file[position..<range.lowerBound]) }
+            position = max(position, min(range.upperBound, file.count))
+        }
+        if position < file.count { hashed.append(file[position...]) }
+        let fileMatches = digest(hashed, length: expected.count) == expected
+
+        let claim = try CBOR.decode(claimBox.payload)
+        var references: [CBOR] = []
+        for key in ["assertions", "created_assertions", "gathered_assertions"] {
+            if case .array(let items)? = mapValue(claim, key) { references += items }
+        }
+        var checked = 0
+        var assertionsMatch = true
+        for reference in references {
+            guard case .text(let link)? = mapValue(reference, "url"), case .bytes(let hash)? = mapValue(reference, "hash"),
+                  let name = link.split(separator: "/").last.map(String.init),
+                  let assertion = assertions.first(where: { $0.label == name }) else { continue }
+            checked += 1
+            // The hash covers the superbox without its own 8-byte header.
+            if digest(Data(assertion.serialized.dropFirst(8)), length: hash.count) != hash { assertionsMatch = false }
+        }
+        return (fileMatches, assertionsMatch, checked)
+    }
+
+    /// Runs on real files only: a made-up record has no valid hashes to compare.
+    @Test func editsBreakTheHashesTheSignatureProtects() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["METAEDIT_C2PA_SAMPLES"] else { return }
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder).sorted() {
+            let source = URL(fileURLWithPath: folder).appendingPathComponent(name)
+            guard load(source).hasContentCredentials else { continue }
+            func fresh(_ tag: String) throws -> URL {
+                let url = tempDir.appendingPathComponent("\(tag)-\(name)")
+                try FileManager.default.copyItem(at: source, to: url)
+                return url
+            }
+            let original = try #require(try bindingStatus(source), "\(name)")
+            print("[hash] \(name) original: \(original)")
+            #expect(original.fileMatches, "\(name)")
+            #expect(original.assertionsMatch, "\(name)")
+            #expect(original.checked > 0, "\(name)")
+
+            let titled = load(try fresh("title"))
+            titled.stage(.text("New title"), for: .general(.title))
+            try await save(titled)
+            let afterTitle = try #require(try bindingStatus(titled.url), "\(name)")
+            print("[hash] \(name) after title: \(afterTitle)")
+            #expect(!afterTitle.fileMatches, "\(name)")
+
+            // A value of an assertion that the claim lists, not of the claim itself.
+            let edited = load(try fresh("value"))
+            let label = try #require(edited.specs.compactMap { spec -> String? in
+                if case .c2pa(let label) = spec.key, !label.hasPrefix("c2pa.claim"), spec.kind == .text { return label }
+                return nil
+            }.first, "\(name)")
+            edited.stage(.text("Changed value"), for: .c2pa(label))
+            try await save(edited)
+            let afterValue = try #require(try bindingStatus(edited.url), "\(name)")
+            print("[hash] \(name) after value: \(afterValue)")
+            #expect(!afterValue.assertionsMatch, "\(name)")
+
+            let tagged = load(try fresh("tags"))
+            tagged.stage(.list(["Red"]), for: FileField.tags.key)
+            try await save(tagged)
+            let afterTags = try #require(try bindingStatus(tagged.url), "\(name)")
+            print("[hash] \(name) after Finder tag: \(afterTags)")
+            #expect(afterTags.fileMatches && afterTags.assertionsMatch, "\(name)")
+        }
+    }
+
+    // MARK: Real files
+
+    /// Runs on real files when METAEDIT_C2PA_SAMPLES names a folder of copies. They are not in the repository.
+    @Test func realSamples() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["METAEDIT_C2PA_SAMPLES"] else { return }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder).sorted()
+        #expect(!names.isEmpty)
+        for name in names {
+            let source = URL(fileURLWithPath: folder).appendingPathComponent(name)
+            let probe = load(source)
+            guard probe.hasContentCredentials else {
+                // Only tag names are printed: the values of real files stay private.
+                let names = { (tags: [String]) in Set(tags.compactMap { $0.split(separator: ":").first.map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") } }) }
+                let copy = tempDir.appendingPathComponent("plain-\(name)")
+                try FileManager.default.copyItem(at: source, to: copy)
+                let before = names(try #require(try exifTags(copy)))
+                let item = load(copy)
+                #expect(item.canClearEmbeddedMetadata, "\(source.pathExtension)")
+                item.stageClearAll()
+                try await save(item)
+                let after = names(try #require(try exifTags(copy)))
+                let groups = ["[GPS]", "[ExifIFD]", "[IFD0]", "[IFD1]", "[XMP", "[IPTC]", "[MakerNotes]", "[Apple]", "[UserData]", "[ItemList]", "[Keys]", "[JUMBF]", "[CBOR]"]
+                let left = after.filter { tag in groups.contains { tag.hasPrefix($0) } }
+                #expect(left.isEmpty, "\(source.pathExtension): \(left)")
+                print("[plain] .\(source.pathExtension): \(before.count) tags -> \(after.count); metadata groups left: \(left)")
+                continue
+            }
+            let labels = probe.specs.compactMap { spec -> String? in
+                if case .c2pa(let label) = spec.key { return label }
+                return nil
+            }
+            print("[real] \(name): \(labels.count) values, e.g. \(labels.prefix(6))")
+            #expect(!labels.isEmpty, "\(name)")
+            let ext = source.pathExtension
+
+            let edited = tempDir.appendingPathComponent("edited-\(name)")
+            try FileManager.default.copyItem(at: source, to: edited)
+            let pixelsBefore = try pixels(edited)
+            let item = load(edited)
+            let label = try #require(labels.first { item.spec(for: .c2pa($0))?.kind == .text })
+            item.stage(.text("EDITED-BY-TEST"), for: .c2pa(label))
+            item.stage(.text("TITLE-BY-TEST"), for: .general(.title))
+            try await save(item)
+            let tags = try #require(try exifTags(edited))
+            #expect(tags.contains { $0.contains("EDITED-BY-TEST") }, "\(name)")
+            #expect(try pixels(edited) == pixelsBefore, "\(name)")
+            #expect(load(edited).values[.general(.title)] == .text("TITLE-BY-TEST"), "\(name)")
+            #expect(load(edited).hasContentCredentials, "\(name)")
+
+            let cleared = tempDir.appendingPathComponent("cleared.\(ext)")
+            try? FileManager.default.removeItem(at: cleared)
+            try FileManager.default.copyItem(at: source, to: cleared)
+            let cleaning = load(cleared)
+            cleaning.stageClearAll()
+            try await save(cleaning)
+            let left = try #require(try exifTags(cleared))
+            #expect(!left.contains { $0.hasPrefix("[JUMBF]") || $0.hasPrefix("[CBOR]") }, "\(name): \(left)")
+            #expect(try pixels(cleared) == pixelsBefore, "\(name)")
+            print("[real] \(name): after clear: \(left)")
+        }
+    }
+}
