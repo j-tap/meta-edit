@@ -409,7 +409,7 @@ final class ProviderTests {
                 if let range = Range(match.range(at: 1), in: text) { keys.insert(String(text[range])) }
             }
         }
-        let fields: [any FieldDefinition] = GeneralField.allCases + FileField.allCases + TagLibField.allCases + ImageField.allCases
+        let fields: [any FieldDefinition] = GeneralField.allCases + FileField.allCases + TagLibField.allCases + ImageField.allCases + DocumentField.allCases
         for field in fields {
             for category in MediaCategory.allCases { keys.insert(field.label(for: category)) }
         }

@@ -210,6 +210,13 @@ extension Translations {
         "Invalid value for %@": "Недопустимое значение для %@",
         "Remove Signature Data": "Удалить данные подписи",
         "Remove the whole origin record (C2PA): the values below, the signature and its thumbnails. Other metadata stays. Nothing changes until you save.": "Удалить всю запись о происхождении (C2PA): значения ниже, подпись и её миниатюры. Остальные метаданные останутся. Файл не изменится, пока вы не сохраните.",
+        "Subject": "Тема",
+        "Last modified by": "Последним изменил",
+        "Company": "Организация",
+        "Application": "Приложение",
+        "PDF producer": "Создатель PDF",
+        "Location data": "Геолокация",
+        "Could not change the document %@": "Не удалось изменить документ %@",
         "Enter a whole number": "Введите целое число",
     ]
 }

@@ -37,7 +37,7 @@ enum MediaCategory: Hashable, CaseIterable, Sendable {
 
 /// The provider that reads and writes a field.
 enum ProviderID: Hashable, Sendable {
-    case tagLib, imageIO, quickTime, file
+    case tagLib, imageIO, quickTime, document, file
 }
 
 /// Identifies a field. General fields are shared between providers, so an audio file and a photo edit
@@ -48,6 +48,7 @@ enum FieldKey: Hashable, Sendable {
     case file(FileField)
     case tagLib(TagLibField)
     case image(ImageField)
+    case document(DocumentField)
     /// A key of TagLib's unified property map, such as `TITLE`.
     case tagLibProperty(String)
     /// An XMP property path, such as `xmpMM:DocumentID`.
@@ -60,6 +61,8 @@ enum FieldKey: Hashable, Sendable {
     case container(String)
     /// Everything embedded in the file at once: removing it is what Clear All Metadata does. Has no row of its own.
     case embeddedMetadata
+    /// The location the file holds, whatever its format: removing it is the Location only preset. Has no row of its own.
+    case embeddedLocation
 }
 
 /// A named field: one case of GeneralField, FileField, TagLibField or ImageField.
@@ -97,12 +100,17 @@ struct FieldSpec: Identifiable, Hashable, Sendable {
 
     var displayLabel: String {
         if key == .embeddedMetadata { return tr("All embedded metadata") }
+        if key == .embeddedLocation { return tr("Location data") }
         return group == .raw || group == .credentials ? label : tr(label)
     }
 
     /// Value of a field that says only that something is there.
     static let presentValue = "present"
     static let embeddedMetadata = FieldSpec(key: .embeddedMetadata, label: "All embedded metadata", group: .general, kind: .block)
+    static let embeddedLocation = FieldSpec(key: .embeddedLocation, label: "Location data", group: .general, kind: .block)
+
+    /// Commands rather than fields: they are staged and saved like fields but have no row.
+    var isCommand: Bool { key == .embeddedMetadata || key == .embeddedLocation }
 
     /// A raw tag, labelled with its own name.
     static func raw(_ key: FieldKey, label: String, kind: FieldKind, writable: Bool, order: Int) -> FieldSpec {

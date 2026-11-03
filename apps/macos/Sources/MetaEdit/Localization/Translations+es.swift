@@ -210,6 +210,13 @@ extension Translations {
         "Invalid value for %@": "Valor no válido para %@",
         "Remove Signature Data": "Eliminar datos de firma",
         "Remove the whole origin record (C2PA): the values below, the signature and its thumbnails. Other metadata stays. Nothing changes until you save.": "Elimina todo el registro de origen (C2PA): los valores de abajo, la firma y sus miniaturas. El resto de los metadatos se conserva. Nada cambia hasta que guardes.",
+        "Subject": "Asunto",
+        "Last modified by": "Última modificación por",
+        "Company": "Empresa",
+        "Application": "Aplicación",
+        "PDF producer": "Productor de PDF",
+        "Location data": "Ubicación",
+        "Could not change the document %@": "No se pudo cambiar el documento %@",
         "Enter a whole number": "Introduce un número entero",
     ]
 }

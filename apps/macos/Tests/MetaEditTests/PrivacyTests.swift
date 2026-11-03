@@ -2,6 +2,7 @@ import CoreGraphics
 import CryptoKit
 import Foundation
 import ImageIO
+import PDFKit
 import Testing
 @testable import MetaEdit
 
@@ -615,7 +616,6 @@ final class PrivacyTests {
     }
 
     @Test func formatsThatCannotBeClearedSaySo() throws {
-        #expect(!load(try copy("sample.pdf", as: "doc.pdf")).canClearEmbeddedMetadata)
         #expect(!load(try copy("sample.txt", as: "doc.txt")).canClearEmbeddedMetadata)
         #expect(!load(try copy("sample.tiff", as: "doc.tiff")).canClearEmbeddedMetadata)
     }
@@ -624,6 +624,167 @@ final class PrivacyTests {
         let item = load(try copy("sample.jpg", as: "row.jpg"))
         #expect(item.supports(.embeddedMetadata))
         #expect(!SelectionFields.compute([item]).flatMap(\.fields).contains { $0.spec.key == .embeddedMetadata })
+    }
+
+    // MARK: Documents
+
+    private func run(_ tool: String, _ arguments: [String], in directory: URL) throws -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.currentDirectoryURL = directory
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = Pipe()
+        try process.run()
+        let output = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: output, as: UTF8.self))
+    }
+
+    /// A small but complete Word document with private properties, a custom property and a thumbnail.
+    private func docx(name: String = "report.docx") throws -> URL {
+        let folder = tempDir.appendingPathComponent("build-\(UUID().uuidString)")
+        let files: [String: String] = [
+            "[Content_Types].xml": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/><Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>
+            """,
+            "_rels/.rels": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/><Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail" Target="docProps/thumbnail.jpeg"/></Relationships>
+            """,
+            "word/document.xml": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>The document text</w:t></w:r></w:p></w:body></w:document>
+            """,
+            "docProps/core.xml": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>Secret Title</dc:title><dc:creator>Private Person</dc:creator><cp:lastModifiedBy>Private Editor</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">2019-01-02T03:04:05Z</dcterms:created></cp:coreProperties>
+            """,
+            "docProps/app.xml": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Microsoft Office Word</Application><Company>Secret Company</Company></Properties>
+            """,
+            "docProps/custom.xml": """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"><property name="Client">Secret Client</property></Properties>
+            """,
+            "docProps/thumbnail.jpeg": "Secret Thumbnail",
+        ]
+        for (path, text) in files {
+            let url = folder.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.trimmingCharacters(in: .whitespacesAndNewlines).write(to: url, atomically: true, encoding: .utf8)
+        }
+        let result = tempDir.appendingPathComponent(name)
+        #expect(try run("/usr/bin/zip", ["-q", "-X", "-r", result.path, "."], in: folder).status == 0)
+        return result
+    }
+
+    private func odt() throws -> URL {
+        let folder = tempDir.appendingPathComponent("build-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("META-INF"), withIntermediateDirectories: true)
+        let files = [
+            "mimetype": "application/vnd.oasis.opendocument.text",
+            "META-INF/manifest.xml": #"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+            "content.xml": #"<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:text><text:p>The document text</text:p></office:text></office:body></office:document-content>"#,
+            "meta.xml": #"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.2"><office:meta><dc:title>Secret Title</dc:title><meta:initial-creator>Private Person</meta:initial-creator><dc:creator>Private Editor</dc:creator><meta:generator>LibreOffice</meta:generator></office:meta></office:document-meta>"#,
+        ]
+        for (path, text) in files { try text.write(to: folder.appendingPathComponent(path), atomically: true, encoding: .utf8) }
+        let result = tempDir.appendingPathComponent("notes.odt")
+        #expect(try run("/usr/bin/zip", ["-q", "-X", "-0", result.path, "mimetype"], in: folder).status == 0)
+        #expect(try run("/usr/bin/zip", ["-q", "-X", "-r", result.path, ".", "-x", "mimetype"], in: folder).status == 0)
+        return result
+    }
+
+    private func documentText(_ url: URL) throws -> String {
+        try run("/usr/bin/textutil", ["-convert", "txt", "-stdout", url.path], in: tempDir).output
+    }
+
+    @Test func officeAndOpenDocumentPropertiesAreShown() throws {
+        let word = load(try docx())
+        #expect(word.values[DocumentField.title.key] == .text("Secret Title"))
+        #expect(word.values[DocumentField.author.key] == .text("Private Person"))
+        #expect(word.values[DocumentField.lastModifiedBy.key] == .text("Private Editor"))
+        #expect(word.values[DocumentField.company.key] == .text("Secret Company"))
+        #expect(word.canClearEmbeddedMetadata)
+        #expect(word.spec(for: DocumentField.company.key)?.writable == false)
+        let writer = load(try odt())
+        #expect(writer.values[DocumentField.author.key] == .text("Private Person"))
+        #expect(writer.values[DocumentField.creatorTool.key] == .text("LibreOffice"))
+    }
+
+    @Test func clearingOfficeAndOpenDocumentLeavesTheDocument() async throws {
+        for url in [try docx(), try odt()] {
+            #expect(try documentText(url).contains("The document text"))
+            let item = load(url)
+            item.stageClearAll()
+            try await save(item)
+            #expect(try documentText(url).contains("The document text"), "\(url.lastPathComponent)")
+            for entry in try ZipArchive.list(url) where !entry.hasSuffix("/") {
+                let bytes = try #require(try ZipArchive.read(entry, from: url), "\(entry)")
+                for term in ["Secret", "Private", "Microsoft", "LibreOffice", "2019"] {
+                    #expect(!bytes.contains(Data(term.utf8)), "\(url.lastPathComponent)/\(entry): \(term)")
+                }
+            }
+            let reread = load(url)
+            #expect(reread.values[DocumentField.author.key] == nil)
+            #expect(reread.error == nil)
+        }
+        let word = tempDir.appendingPathComponent("report.docx")
+        #expect(try ZipArchive.list(word).allSatisfy { !$0.contains("custom") && !$0.contains("thumbnail") })
+        let relationships = String(decoding: try #require(try ZipArchive.read("_rels/.rels", from: word)), as: UTF8.self)
+        #expect(!relationships.contains("custom") && !relationships.contains("thumbnail") && relationships.contains("officeDocument"))
+        let types = String(decoding: try #require(try ZipArchive.read("[Content_Types].xml", from: word)), as: UTF8.self)
+        #expect(!types.contains("custom.xml") && types.contains("document.xml"))
+        // OpenDocument readers require this entry to stay first.
+        #expect(try ZipArchive.list(tempDir.appendingPathComponent("notes.odt")).first == "mimetype")
+    }
+
+    @Test func documentPropertiesAreEditable() async throws {
+        for url in [try docx(), try odt()] {
+            let item = load(url)
+            item.stage(.text("Tom & <Jerry>"), for: DocumentField.author.key)
+            item.stage(nil, for: DocumentField.title.key)
+            try await save(item)
+            let reread = load(url)
+            #expect(reread.values[DocumentField.author.key] == .text("Tom & <Jerry>"), "\(url.lastPathComponent)")
+            #expect(reread.values[DocumentField.title.key] == nil)
+            #expect(try documentText(url).contains("The document text"))
+        }
+    }
+
+    @Test func clearingPDFLeavesPagesAndRemovesProperties() async throws {
+        let url = try copy("sample.pdf", as: "clear.pdf")
+        guard try runExifTool(["-PDF:Author=Private Person", "-PDF:Title=Secret Title", "-PDF:Subject=Secret Subject", "-PDF:Keywords=secret text",
+                               "-PDF:Creator=SecretCam", "-XMP-dc:Creator=Private Person", "-XMP-dc:Title=Secret Title"], url) else { return }
+        #expect(!leaks(in: try #require(try exifTags(url))).isEmpty)
+        let before = try #require(PDFDocument(url: url))
+        let pages = before.pageCount
+        let text = before.string
+        let item = load(url)
+        #expect(item.values[DocumentField.author.key] == .text("Private Person"))
+        item.stageClearAll()
+        try await save(item)
+        #expect(item.error == nil, "\(item.error ?? "")")
+        try expectClean(url, file: "pdf")
+        let bytes = try Data(contentsOf: url)
+        for term in ["Private Person", "Secret Title", "SecretCam"] { #expect(!bytes.contains(Data(term.utf8)), "\(term)") }
+        let after = try #require(PDFDocument(url: url))
+        #expect(after.pageCount == pages)
+        #expect(after.string == text)
+        print("[pdf] left: \(try exifTags(url) ?? [])")
+    }
+
+    @Test func pdfPropertiesAreEditable() async throws {
+        let url = try copy("sample.pdf", as: "edit.pdf")
+        let item = load(url)
+        item.stage(.text("Новый автор"), for: DocumentField.author.key)
+        try await save(item)
+        #expect(load(url).values[DocumentField.author.key] == .text("Новый автор"))
+    }
+
+    @Test func aDamagedOfficeFileIsLeftAlone() async throws {
+        let url = tempDir.appendingPathComponent("broken.docx")
+        try Data("not a zip".utf8).write(to: url)
+        let item = load(url)
+        #expect(!item.canClearEmbeddedMetadata)
+        #expect(try Data(contentsOf: url) == Data("not a zip".utf8))
     }
 
     // MARK: Previews

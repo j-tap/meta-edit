@@ -42,6 +42,32 @@ enum FileField: CaseIterable, FieldDefinition {
     }
 }
 
+/// Properties of documents. The first four can be edited; the rest only removed with everything else.
+enum DocumentField: CaseIterable, FieldDefinition {
+    case title, author, subject, keywords
+    case lastModifiedBy, company, creatorTool, producer, created, modified
+
+    var key: FieldKey { .document(self) }
+    var group: FieldGroup { .document }
+    var kind: FieldKind { .text }
+    var isEditable: Bool { [.title, .author, .subject, .keywords].contains(self) }
+
+    func label(for _: MediaCategory) -> String {
+        switch self {
+        case .title: "Title"
+        case .author: "Author"
+        case .subject: "Subject"
+        case .keywords: "Keywords"
+        case .lastModifiedBy: "Last modified by"
+        case .company: "Company"
+        case .creatorTool: "Application"
+        case .producer: "PDF producer"
+        case .created: "Created"
+        case .modified: "Modified"
+        }
+    }
+}
+
 /// Audio and video tags beyond the General ones, plus audio properties.
 enum TagLibField: CaseIterable, FieldDefinition {
     case lyrics, bpm, publisher, isrc, encodedBy, compilation, grouping

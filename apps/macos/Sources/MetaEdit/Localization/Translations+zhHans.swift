@@ -210,6 +210,13 @@ extension Translations {
         "Invalid value for %@": "%@ 的值无效",
         "Remove Signature Data": "删除签名数据",
         "Remove the whole origin record (C2PA): the values below, the signature and its thumbnails. Other metadata stays. Nothing changes until you save.": "删除整个来源记录 (C2PA)：下方的值、签名及其缩略图。其他元数据保留。保存之前不会有任何更改。",
+        "Subject": "主题",
+        "Last modified by": "最后修改者",
+        "Company": "公司",
+        "Application": "应用程序",
+        "PDF producer": "PDF 生成器",
+        "Location data": "位置数据",
+        "Could not change the document %@": "无法更改文档 %@",
         "Enter a whole number": "请输入整数",
     ]
 }

@@ -171,8 +171,8 @@ MKV is read-only until a Matroska writer is available on the platform (mkvproped
 | publisher | text | | | | dc:publisher |
 | identifier | text | | | | dc:identifier |
 
-Document providers come after audio, images and video. Markdown front matter (title, date, tags) is a
-candidate for a later provider.
+Implemented for PDF, Word, Excel, PowerPoint and OpenDocument: title, author, subject and keywords are writable, the
+rest is read only. Markdown front matter (title, date, tags) is a candidate for a later provider.
 
 ## File group (every file)
 
@@ -207,10 +207,27 @@ anything else embedded in the file makes the signature invalid. The record itsel
 history. Fields that do this carry a mark, and the editor warns while such a change is staged. The File group is
 exempt: names, dates and extended attributes are outside the signed bytes.
 
-## Clearing all metadata
+## Clearing metadata
 
-The Clear All Metadata command stages the removal of everything that can be removed from the selected files, for
-sending a file without private data. As with any edit, nothing changes until the file is saved.
+The Clear Metadata command opens one dialog with two questions, for sending a file without private data.
+
+What to remove:
+
+| Preset | Removes |
+|---|---|
+| Everything | Everything in the table below. |
+| Location only | GPS in images, location in MP4 and QuickTime movies, GPS values of a C2PA record. |
+| Everything except authorship | The same as Everything, then writes back the author and the copyright. |
+| Signature only | The C2PA record. |
+
+Where to save it:
+
+- A clean copy, the default: the copy goes to a folder the user picks and is shown in the file manager; the original
+  stays as it is. A copy that could not be cleaned is deleted, never left behind.
+- The original: written at once after the dialog, together with other unsaved changes of that file. The dialog says this
+  cannot be undone.
+
+What Everything removes:
 
 | Files | Removed | Kept |
 |---|---|---|
@@ -219,11 +236,38 @@ sending a file without private data. As with any edit, nothing changes until the
 | HEIC, HEIF | Exif and XMP items and top-level `uuid` boxes, overwritten with zeros; the write fails if anything identifying remains | image data and rotation |
 | audio and video TagLib can write | all tags and pictures | |
 | MP4 family and MOV | also `udta` and `meta` boxes, overwritten with zeros, and the dates of the movie and its tracks | timed metadata tracks inside the media data |
+| PDF | Info dictionary and XMP; the file is written anew by the platform, and the write fails if anything remains | pages, links and annotations; Producer and creation date name the platform and the moment of cleaning. Embedded images keep their own metadata, annotations keep their authors |
+| Word, Excel, PowerPoint | `docProps`: core and app properties emptied, custom properties and the thumbnail removed | the document, including comments and tracked changes with their authors |
+| OpenDocument | `meta.xml` emptied | the document |
 | any file | Finder tags, Finder comment, "where from" | name and dates, which the file system needs |
 
-Any other file is not cleaned completely: PDF and Office documents, TIFF (ImageIO keeps camera tags), GIF, WebP and
-formats that are read only. It loses its file attributes and the fields that can be written, and the user is told
-which files these are before saving. A format joins the table above only once a test proves the result clean.
+Any other file is not cleaned completely: encrypted PDF, TIFF (ImageIO keeps camera tags), GIF, WebP and formats that
+are read only. It loses its file attributes and the fields that can be written, and the dialog names these files before
+anything is written. A format joins the table above only once a test proves the result clean.
+
+## Privacy marks
+
+A row of the file list shows small marks for what the file gives away: location, camera or device, author, AI-generated,
+signed origin record. Each mark explains itself in a tooltip and disappears once that data is gone. A file with a
+location also shows its coordinates under the preview. The map is loaded only on request, because loading it tells the
+map service where the file was made.
+
+## Names and tags
+
+Rename from Tags and Tags from Name share one dialog and one pattern, such as `{artist} - {title}`, with a live preview
+of every selected file. The file extension is never part of the pattern. The result is staged like any edit. A file
+that lacks a value, whose name does not match, or whose new name is taken is marked in the preview and left alone.
+
+## Shifting dates
+
+Shift Dates moves the date taken of the selected images and videos by days, hours and minutes, for a camera set to the
+wrong time zone. It updates every date field of the same moment that the file holds, and keeps their format. Dates
+without a time, such as a year alone, are left alone. The result is staged like any edit.
+
+## File manager integration
+
+The platform file manager offers Create Clean Copy for selected files. It makes a copy next to each original, with
+everything removed, named `photo (clean).jpg`, and selects the copies.
 
 ## Write rules
 
