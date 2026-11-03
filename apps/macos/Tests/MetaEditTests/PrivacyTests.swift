@@ -308,6 +308,38 @@ final class PrivacyTests {
         }
     }
 
+    @Test func signatureDataCanBeRemovedAloneInOneStep() async throws {
+        for url in [try signedJPEG(padding: 130_000, comment: "keep me"), try signedPNG()] {
+            let setup = load(url)
+            setup.stage(.text("Keep this title"), for: .general(.title))
+            try await save(setup)
+            let before = try pixels(url)
+
+            let item = load(url)
+            #expect(!item.isRemovingCredentials)
+            item.stage(.text("edited first"), for: .c2pa(Self.softwareAgent))
+            item.stageCredentialsRemoval()
+            #expect(item.isRemovingCredentials)
+            #expect(item.currentValue(for: .c2pa(Self.softwareAgent)) == nil)
+            #expect(item.currentValue(for: .general(.title)) == .text("Keep this title"))
+
+            item.revertCredentialsRemoval()
+            #expect(!item.isDirty)
+            #expect(item.currentValue(for: .c2pa(Self.softwareAgent)) == .text("gpt-image"))
+
+            item.stageCredentialsRemoval()
+            try await save(item)
+            let reread = load(url)
+            #expect(!reread.hasContentCredentials)
+            #expect(!SelectionFields.compute([reread]).contains { $0.group == .credentials })
+            #expect(reread.values[.general(.title)] == .text("Keep this title"))
+            if url.pathExtension == "jpg" { #expect(reread.values[.container("JPEG Comment")] == .text("keep me")) }
+            let bytes = try Data(contentsOf: url)
+            for term in ["Private Person", "gpt-image", "OpenAI"] { #expect(!bytes.contains(Data(term.utf8)), "\(term)") }
+            #expect(try pixels(url) == before)
+        }
+    }
+
     // MARK: Keeping the record
 
     /// The bug that started this: saving a JPEG through ImageIO lost the record.

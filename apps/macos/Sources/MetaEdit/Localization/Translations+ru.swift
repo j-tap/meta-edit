@@ -208,6 +208,8 @@ extension Translations {
         "Remove this block from the file": "Удалить этот блок из файла",
         "Could not remove all metadata from %@. The file was not changed.": "Не удалось удалить все метаданные из %@. Файл не изменён.",
         "Invalid value for %@": "Недопустимое значение для %@",
+        "Remove Signature Data": "Удалить данные подписи",
+        "Remove the whole origin record (C2PA): the values below, the signature and its thumbnails. Other metadata stays. Nothing changes until you save.": "Удалить всю запись о происхождении (C2PA): значения ниже, подпись и её миниатюры. Остальные метаданные останутся. Файл не изменится, пока вы не сохраните.",
         "Enter a whole number": "Введите целое число",
     ]
 }

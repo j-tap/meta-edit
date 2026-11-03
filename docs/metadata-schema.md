@@ -196,7 +196,11 @@ supported; other containers that can carry C2PA (HEIC, WebP, TIFF, MP4, PDF) are
 Every text, number and boolean value in the claim and the assertions of each manifest is a field, labelled
 `assertion: path`, such as `c2pa.actions.v2: actions[0].softwareAgent.name`. A manifest other than the active one is
 prefixed `#2`, `#3`. Hashes, signatures and thumbnails have no field; they go when the whole record is removed.
-Removing the last value of a map or an array removes it too. The row `C2PA` removes the whole record.
+Removing the last value of a map or an array removes it too.
+
+The header of the group has a Remove Signature Data command. It removes the whole record, including what has no
+field, and nothing else: other metadata stays. While that removal is staged the values of the record show as empty
+and cannot be edited, and the same place offers Revert.
 
 The signature covers the record and the bytes of the file. The app does not re-sign, so editing the record or
 anything else embedded in the file makes the signature invalid. The record itself is kept and still shows its

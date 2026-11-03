@@ -124,6 +124,21 @@ final class FileItem: Identifiable {
     /// Whether the file holds a signed origin record.
     var hasContentCredentials: Bool { supports(.container(ImageContainer.c2paName)) }
 
+    /// Whether the whole origin record is staged for removal.
+    var isRemovingCredentials: Bool {
+        let key = FieldKey.container(ImageContainer.c2paName)
+        return staged.keys.contains(key) && currentValue(for: key) == nil
+    }
+
+    /// Stages the removal of the origin record alone: every value shows as gone, other metadata stays.
+    func stageCredentialsRemoval() {
+        for spec in specs where spec.group == .credentials && spec.writable { stage(nil, for: spec.key) }
+    }
+
+    func revertCredentialsRemoval() {
+        for spec in specs where spec.group == .credentials { revert(spec.key) }
+    }
+
     /// Whether saving the staged changes would invalidate the signature. See "Content Credentials" in docs/metadata-schema.md.
     var stagedChangesBreakSignature: Bool {
         hasContentCredentials && staged.keys.contains { owners[$0] == .imageIO }

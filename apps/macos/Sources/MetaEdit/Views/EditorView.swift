@@ -120,7 +120,34 @@ struct FieldSectionView: View {
             }
             .padding(.top, 8)
         } label: {
-            Text(group.group.title).font(.headline)
+            HStack(spacing: 10) {
+                Text(group.group.title).font(.headline)
+                if group.group == .credentials {
+                    CredentialsRemovalControl(files: files)
+                }
+            }
+        }
+    }
+}
+
+/// Removes the origin record alone, in one step, from the header of its group.
+struct CredentialsRemovalControl: View {
+    let files: [FileItem]
+
+    private var signed: [FileItem] { files.filter(\.hasContentCredentials) }
+
+    var body: some View {
+        if !signed.isEmpty, signed.allSatisfy(\.isRemovingCredentials) {
+            Text(tr("Will be removed"))
+                .font(.caption)
+                .foregroundStyle(.orange)
+            Button(tr("Revert")) { signed.forEach { $0.revertCredentialsRemoval() } }
+                .controlSize(.small)
+        } else {
+            Button(tr("Remove Signature Data"), role: .destructive) { signed.forEach { $0.stageCredentialsRemoval() } }
+                .controlSize(.small)
+                .disabled(!signed.allSatisfy(\.isWritable))
+                .help(tr("Remove the whole origin record (C2PA): the values below, the signature and its thumbnails. Other metadata stays. Nothing changes until you save."))
         }
     }
 }

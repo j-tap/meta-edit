@@ -9,7 +9,11 @@ struct FieldRow: View {
     @ViewState private var showValues = false
 
     private var key: FieldKey { field.spec.key }
-    private var isEditable: Bool { field.spec.writable && files.allSatisfy(\.isWritable) }
+    /// While the whole origin record is going away, its values cannot be edited or reverted one by one.
+    private var isLockedByRecordRemoval: Bool {
+        field.spec.group == .credentials && files.contains { $0.supports(key) && $0.isRemovingCredentials }
+    }
+    private var isEditable: Bool { field.spec.writable && files.allSatisfy(\.isWritable) && !isLockedByRecordRemoval }
     private var currentText: String {
         if field.spec.kind == .block { return field.displayValue == nil ? tr("Will be removed") : tr("Present in the file") }
         return field.displayValue?.displayText ?? ""
@@ -71,7 +75,8 @@ struct FieldRow: View {
     private var blockControl: some View {
         HStack {
             Text(currentText).foregroundStyle(field.displayValue == nil ? .secondary : .primary)
-            if field.displayValue != nil {
+            // The origin record is removed from the header of its group.
+            if field.displayValue != nil, field.spec.group != .credentials {
                 Button(tr("Remove")) { state.stage(nil, for: key, in: files) }
                     .controlSize(.small)
                     .help(tr("Remove this block from the file"))
@@ -123,7 +128,7 @@ struct FieldRow: View {
                     .foregroundStyle(field.isPending ? .orange : .secondary)
                     .help(tr("Changing this field invalidates the signature of the file"))
             }
-            if field.isPending {
+            if field.isPending, !isLockedByRecordRemoval {
                 Button { state.revert(key, in: files) } label: {
                     Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(.orange)
                 }
