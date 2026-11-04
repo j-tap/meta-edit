@@ -27,7 +27,7 @@ ExifTool knows. It is never bundled.
 Why these choices:
 
 - macOS: Apple has no API to write ID3, FLAC or Vorbis tags, so TagLib is required. Everything else is covered
-  by system frameworks, which keeps the app around ten megabytes with no runtime dependencies.
+  by system frameworks, which keeps the app around ten megabytes. The one library it carries is Sparkle, for updates.
 - Windows: WPF is the stable native toolkit; with the Fluent theme of .NET 9+ it follows the Windows 11 look in
   light and dark. WinUI 3 was considered and rejected for tooling churn. TagLib# is the most complete single
   .NET library, and the non-UI part builds and tests on any OS, so it can be developed on macOS.
@@ -67,7 +67,8 @@ make release V=1.2.0
 `scripts/release.sh` checks that the tree is clean and on `main`, writes `VERSION`, commits `Release 1.2.0`,
 tags `v1.2.0` and pushes. GitHub Actions (`.github/workflows/release.yml`) reacts to the tag:
 
-1. `macos-latest` builds TagLib and the Swift app, signs it ad hoc and produces `MetaEdit-1.2.0-macos.dmg`.
+1. `macos-latest` builds TagLib and the Swift app, signs it ad hoc and produces `MetaEdit-1.2.0-macos.dmg`, plus the
+   signed update `MetaEdit-1.2.0-macos.zip` and `appcast.xml`, which installed apps read to find it.
 2. `windows-latest` publishes a self-contained x64 build: `MetaEdit-1.2.0-windows-x64.zip`.
 3. `ubuntu-latest` builds `MetaEdit-1.2.0-linux-amd64.deb` and `MetaEdit-1.2.0.flatpak`.
 4. A final job creates the GitHub Release `v1.2.0` and attaches every artifact.

@@ -279,6 +279,9 @@ extension Translations {
         "Remove Original Copies…": "Eliminar copias de originales…",
         "They go to the Trash. After that, Restore Original is no longer available for these files.": "Irán a la Papelera. Después ya no podrás usar Restaurar original en estos archivos.",
         "Saving %@ did not pass the check, so the file was put back as it was.": "Al guardar %@ falló la comprobación, así que el archivo volvió a su estado anterior.",
+        "Check for Updates…": "Buscar actualizaciones…",
+        "Check for updates automatically": "Buscar actualizaciones automáticamente",
+        "Once a day the app asks GitHub for a new version. Nothing about your files is sent, and an update is installed only when you agree.": "Una vez al día la app pregunta a GitHub si hay una versión nueva. No se envía nada sobre tus archivos, y la actualización se instala solo si aceptas.",
         "Enter a whole number": "Introduce un número entero",
     ]
 }

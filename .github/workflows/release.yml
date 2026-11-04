@@ -16,14 +16,20 @@ jobs:
       - name: Check that the tag matches VERSION
         run: test "v$(tr -d '[:space:]' < VERSION)" = "$GITHUB_REF_NAME"
       - uses: ./.github/actions/macos-test
-      - name: Build app and DMG
+      - name: Build app, DMG and signed update
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
           apps/macos/scripts/build-app.sh
           apps/macos/scripts/make-dmg.sh
+          apps/macos/scripts/make-update.sh
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: apps/macos/dist/*.dmg
+          path: |
+            apps/macos/dist/*.dmg
+            apps/macos/dist/*.zip
+            apps/macos/dist/appcast.xml
 
   # Windows and Linux jobs are added when those apps land in apps/windows and apps/linux.
 

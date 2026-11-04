@@ -1490,6 +1490,25 @@ final class PrivacyTests {
         #expect(state.files.count == 3)
     }
 
+    // MARK: Updates
+
+    @Test func updatesAskFirstAndAreVerified() throws {
+        let plistURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/Info.plist")
+        let plist = try #require(try PropertyListSerialization.propertyList(from: Data(contentsOf: plistURL), format: nil) as? [String: Any])
+        #expect((plist["SUFeedURL"] as? String)?.hasPrefix("https://github.com/j-tap/meta-edit/") == true)
+        #expect(plist["SUPublicEDKey"] as? String == "__UPDATE_PUBLIC_KEY__")
+        // Never installs on its own: this is the file safety rule.
+        #expect(plist["SUAllowsAutomaticUpdates"] as? Bool == false)
+        #expect(plist["SUVerifyUpdateBeforeExtraction"] as? Bool == true)
+    }
+
+    @Test func withoutAKeyTheAppOffersNoUpdates() {
+        #expect(!AppUpdater.shared.isConfigured)
+        AppUpdater.shared.start()
+        #expect(!AppUpdater.shared.checksAutomatically)
+    }
+
     // MARK: Previews
 
     @Test func previewsExistForDifferentKinds() async throws {

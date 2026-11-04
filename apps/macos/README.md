@@ -57,6 +57,25 @@ From the repository root: `make macos`, `make macos-dmg`, `make test-macos`.
 
 Not yet: ExifTool integration, Markdown front matter.
 
+## Automatic updates
+
+The app updates itself through [Sparkle](https://sparkle-project.org) from GitHub Releases. Once a day it reads
+`appcast.xml` of the latest release, offers a new version, and installs it only when the user agrees, asking about
+unsaved changes first. Updates are verified with an EdDSA signature; the app has no Apple certificate.
+
+Until `Resources/update-public-key.txt` exists, the app offers no updates, and a release fails on purpose.
+
+One time setup, on your own Mac:
+
+```
+swift package resolve              # in apps/macos, fetches the tools
+scripts/setup-update-key.sh        # creates the key pair in your login keychain, writes the public key file
+```
+
+Then follow what the script prints: put the private key into the `SPARKLE_PRIVATE_KEY` secret on GitHub, and keep a
+backup in a password manager. Commit the public key file. If the private key is lost, installed apps will refuse every
+new update, and users would have to install by hand once. The private key never goes into the repository.
+
 ## Notes on platform quirks
 
 - The macOS 26+ SDK declares `@State` as a macro whose plugin ships only with Xcode. The app uses

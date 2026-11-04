@@ -17,7 +17,10 @@ bin="$(swift build "${flags[@]}" --show-bin-path)/$executable"
 rm -rf "$bundle"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$bin" "$bundle/Contents/MacOS/$executable"
-sed -e "s/__VERSION__/$version/g" -e "s/__MIN_MACOS__/$(min_macos)/g" "$info_plist" > "$bundle/Contents/Info.plist"
+# Without a public key the app has no updates to offer. See "Automatic updates" in README.md.
+update_key=""
+[[ -f "$update_key_file" ]] && update_key="$(tr -d '[:space:]' < "$update_key_file")"
+sed -e "s/__VERSION__/$version/g" -e "s/__MIN_MACOS__/$(min_macos)/g" -e "s|__UPDATE_PUBLIC_KEY__|$update_key|g" "$info_plist" > "$bundle/Contents/Info.plist"
 printf 'APPL????' > "$bundle/Contents/PkgInfo"
 # Interface strings live in the binary (Sources/MetaEdit/Localization); the .lproj folders tell macOS which
 # languages the app speaks, so its own menus (Edit, Window, Services) follow the chosen language.
@@ -31,5 +34,10 @@ done
 if [[ -f "$app/Resources/$icon_file" ]]; then
   cp "$app/Resources/$icon_file" "$bundle/Contents/Resources/$icon_file"
 fi
+# Sparkle, the update library, is universal already. Nested code is signed first, the bundle last.
+mkdir -p "$bundle/Contents/Frameworks"
+ditto "$sparkle_artifact/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$bundle/Contents/Frameworks/Sparkle.framework"
+cp "$sparkle_artifact/LICENSE" "$bundle/Contents/Resources/Sparkle-LICENSE"
+codesign --force --deep --sign - "$bundle/Contents/Frameworks/Sparkle.framework"
 codesign --force --sign - --identifier "$bundle_id" "$bundle"
 echo "Built $bundle (version $version, $archs)"

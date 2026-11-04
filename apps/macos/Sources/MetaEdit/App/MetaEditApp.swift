@@ -16,6 +16,11 @@ struct MetaEditApp: App {
         }
         .defaultSize(width: 1100, height: 720)
         .commands {
+            CommandGroup(after: .appInfo) {
+                if AppUpdater.shared.isConfigured {
+                    Button(tr("Check for Updates…")) { AppUpdater.shared.checkForUpdates() }
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button(tr("Open…")) { state.openPanel() }
                     .keyboardShortcut(Shortcut.open)
@@ -74,6 +79,7 @@ struct MetaEditApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
+        AppUpdater.shared.start()
         NSUpdateDynamicServices()
     }
 

@@ -18,6 +18,9 @@ executable="$(plist_value CFBundleExecutable)"
 bundle_id="$(plist_value CFBundleIdentifier)"
 icon_file="$(plist_value CFBundleIconFile).icns"
 bundle="$dist/$app_name.app"
+# Where SwiftPM unpacks Sparkle, with its framework and signing tools.
+sparkle_artifact="$app/.build/artifacts/sparkle/Sparkle"
+update_key_file="$app/Resources/update-public-key.txt"
 
 # Minimum macOS version, from the platforms of Package.swift.
 min_macos() {

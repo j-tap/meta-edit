@@ -75,6 +75,17 @@ struct SettingsView: View {
             Text(tr("Menus provided by macOS switch after the app is restarted."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if AppUpdater.shared.isConfigured {
+                Divider()
+                Toggle(tr("Check for updates automatically"), isOn: Binding(
+                    get: { AppUpdater.shared.checksAutomatically },
+                    set: { AppUpdater.shared.checksAutomatically = $0 }
+                ))
+                Text(tr("Once a day the app asks GitHub for a new version. Nothing about your files is sent, and an update is installed only when you agree."))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             Toggle(tr("Preserve file modification date when saving"), isOn: $state.preserveModificationDate)
             Text(tr("When on, writing tags does not change the date shown in Finder."))
