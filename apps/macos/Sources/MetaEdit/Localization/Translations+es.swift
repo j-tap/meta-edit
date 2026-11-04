@@ -2,6 +2,8 @@ extension Translations {
     static let esPlurals: [String: [String]] = [
         "%d files": ["%d archivo", "%d archivos"],
         "Added %d files": ["%d archivo añadido", "%d archivos añadidos"],
+        "Restored %d files": ["%d archivo restaurado", "%d archivos restaurados"],
+        "Restore the original of %d files?": ["¿Restaurar el original de %d archivo?", "¿Restaurar el original de %d archivos?"],
         "Saved %d files": ["%d archivo guardado", "%d archivos guardados"],
         "Save changes to %d files?": ["¿Guardar los cambios en %d archivo?", "¿Guardar los cambios en %d archivos?"],
         "Change %d files?": ["¿Modificar %d archivo?", "¿Modificar %d archivos?"],
@@ -269,6 +271,12 @@ extension Translations {
         "Before the first change, photo.jpg is copied to photo-original.jpg next to it.": "Antes del primer cambio, photo.jpg se copia al lado como photo-original.jpg.",
         "A copy with all the data stays next to it, named -original. Do not send that copy.": "Queda al lado una copia con todos los datos, con la marca -original. No envíes esa copia.",
         "Could not keep a copy of the original of %@. The file was not changed.": "No se pudo conservar una copia del original de %@. El archivo no se modificó.",
+        "Restore Original…": "Restaurar original…",
+        "Restore": "Restaurar",
+        "The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.": "La versión actual se sustituye por la copia -original y se descartan los cambios sin guardar. Esto no se puede deshacer.",
+        "Replace the file with the -original copy next to it.": "Sustituye el archivo por la copia -original que está a su lado.",
+        "These files were not restored": "Estos archivos no se restauraron",
+        "Could not restore the original of %@": "No se pudo restaurar el original de %@",
         "Enter a whole number": "Introduce un número entero",
     ]
 }

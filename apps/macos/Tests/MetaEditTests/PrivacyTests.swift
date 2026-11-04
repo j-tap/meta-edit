@@ -1143,7 +1143,7 @@ final class PrivacyTests {
         #expect(!names.contains { $0.contains("-original") }, "\(names)")
     }
 
-    @Test func renamingAndEditingTogetherKeepTheOldName() async throws {
+    @Test func aCopyFollowsItsFileWhenRenamed() async throws {
         let url = try copy("sample.mp3", as: "old.mp3")
         let before = try Data(contentsOf: url)
         let item = load(url)
@@ -1151,7 +1151,69 @@ final class PrivacyTests {
         item.stage(.text("new.mp3"), for: FileField.name.key)
         try await save(item)
         #expect(item.name == "new.mp3")
+        #expect(try Data(contentsOf: originalCopy(of: item.url)) == before)
+        #expect(!exists(originalCopy(of: url)))
+        #expect(item.hasOriginalCopy)
+
+        item.stage(.text("newer.mp3"), for: FileField.name.key)
+        try await save(item)
+        #expect(try Data(contentsOf: originalCopy(of: item.url)) == before)
+        try await item.restoreOriginal()
+        #expect(item.name == "newer.mp3")
+        #expect(try Data(contentsOf: item.url) == before)
+    }
+
+    @Test(arguments: ["sample.jpg", "sample.png", "sample.heic", "sample.mp3", "sample.mp4"])
+    func restoringBringsBackTheFileExactly(name: String) async throws {
+        let url = try copy(name, as: "restore-\(name)")
+        let before = try Data(contentsOf: url)
+        let date = Date(timeIntervalSince1970: 1_500_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let item = load(url)
+        #expect(!item.hasOriginalCopy)
+        item.stage(.text("Changed"), for: .general(.title))
+        try await save(item)
+        #expect(item.hasOriginalCopy)
+
+        item.stage(.text("Unsaved"), for: .general(.title))
+        try await item.restoreOriginal()
+        #expect(try Data(contentsOf: url) == before)
+        #expect(!exists(originalCopy(of: url)))
+        #expect(!item.hasOriginalCopy)
+        #expect(!item.isDirty)
+        #expect(item.currentValue(for: .general(.title)) != .text("Changed"))
+        #expect(item.values[FileField.modified.key] == .date(date))
+
+        // The cycle starts over: the next change keeps a copy again.
+        item.stage(.text("Again"), for: .general(.title))
+        try await save(item)
         #expect(try Data(contentsOf: originalCopy(of: url)) == before)
+    }
+
+    @Test func restoringWithoutACopyFailsAndLeavesTheFile() async throws {
+        let url = try copy("sample.jpg", as: "nocopy.jpg")
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("Staged"), for: .general(.title))
+        await #expect(throws: (any Error).self) { try await item.restoreOriginal() }
+        #expect(try Data(contentsOf: url) == before)
+        #expect(item.isDirty)
+    }
+
+    @Test func restoringThroughTheAppHandlesEachFile() async throws {
+        let good = load(try copy("sample.jpg", as: "good.jpg"))
+        let goodBefore = try Data(contentsOf: good.url)
+        good.stage(.text("Changed"), for: .general(.title))
+        try await save(good)
+        let other = load(try copy("sample.png", as: "other.png"))
+        let state = AppState()
+        state.files = [good, other]
+        state.selection = [good.id, other.id]
+        #expect(state.selectedFilesWithOriginals.map(\.name) == ["good.jpg"])
+        #expect(state.canRestoreSelected)
+        await state.restoreOriginals(state.selectedFilesWithOriginals).value
+        #expect(try Data(contentsOf: good.url) == goodBefore)
+        #expect(!state.canRestoreSelected)
     }
 
     @Test func anExistingCopyIsNeverOverwritten() async throws {

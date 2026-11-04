@@ -71,6 +71,12 @@ struct EditorHeader: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            if files.contains(where: \.hasOriginalCopy) {
+                Button(tr("Restore Original…")) { state.requestRestore() }
+                    .disabled(!state.canRestoreSelected)
+                    .fixedSize()
+                    .help(tr("Replace the file with the -original copy next to it."))
+            }
             if files.contains(where: \.isDirty) {
                 Text(tr("Edited"))
                     .font(.caption.weight(.medium))

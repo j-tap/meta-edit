@@ -282,6 +282,11 @@ Before the first change to the content of a file, the app keeps its original nex
 - A clean copy makes no copy either, because its original is not touched.
 - Adding a folder skips `-original` files, so they are not edited by accident. They can still be added one by one.
 - Clearing the original keeps a copy too, and that copy still holds the private data. The dialog says so.
+- Renaming a file renames its copy too, so the two stay together.
+
+Restore Original puts the copy back in place of the file, for the selected files that have one. The file keeps its
+current name and gets back the content, attributes and dates of the copy. The copy is used up, and unsaved changes are
+dropped. The app asks first, because the current version is lost.
 
 ## Write rules
 

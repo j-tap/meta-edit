@@ -50,8 +50,8 @@ From the repository root: `make macos`, `make macos-dmg`, `make test-macos`.
 - Documents: PDF through PDFKit, Office and OpenDocument through the system `zip` and `unzip`.
 - Privacy marks in the file list, coordinates and an on-request map for files with a location.
 - Names and Tags (pattern with a preview) and Shift Dates, in the Tools menu and the toolbar.
-- Keeps the original next to the file before the first change to its content; see "Keeping the original" in
-  `docs/metadata-schema.md`.
+- Keeps the original next to the file before the first change to its content, and Restore Original puts it back; see
+  "Keeping the original" in `docs/metadata-schema.md`.
 - Preserve modification date on save (setting), Save and Save All, quit guard for unsaved changes.
 
 Not yet: ExifTool integration, Markdown front matter.

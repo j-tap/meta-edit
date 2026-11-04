@@ -14,6 +14,8 @@ enum Translations {
         "%d files": ["%d file", "%d files"],
         "Added %d files": ["Added %d file", "Added %d files"],
         "Saved %d files": ["Saved %d file", "Saved %d files"],
+        "Restored %d files": ["Restored %d file", "Restored %d files"],
+        "Restore the original of %d files?": ["Restore the original of %d file?", "Restore the original of %d files?"],
         "Save changes to %d files?": ["Save changes to %d file?", "Save changes to %d files?"],
         "Change %d files?": ["Change %d file?", "Change %d files?"],
         "Change %d files": ["Change %d file", "Change %d files"],

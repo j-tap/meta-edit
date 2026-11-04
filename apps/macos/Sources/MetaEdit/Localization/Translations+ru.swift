@@ -2,6 +2,8 @@ extension Translations {
     static let ruPlurals: [String: [String]] = [
         "%d files": ["%d файл", "%d файла", "%d файлов"],
         "Added %d files": ["Добавлен %d файл", "Добавлено %d файла", "Добавлено %d файлов"],
+        "Restored %d files": ["Восстановлен %d файл", "Восстановлено %d файла", "Восстановлено %d файлов"],
+        "Restore the original of %d files?": ["Вернуть оригинал %d файла?", "Вернуть оригиналы %d файлов?", "Вернуть оригиналы %d файлов?"],
         "Saved %d files": ["Сохранён %d файл", "Сохранено %d файла", "Сохранено %d файлов"],
         "Save changes to %d files?": ["Сохранить изменения в %d файле?", "Сохранить изменения в %d файлах?", "Сохранить изменения в %d файлах?"],
         "Change %d files?": ["Изменить %d файл?", "Изменить %d файла?", "Изменить %d файлов?"],
@@ -269,6 +271,12 @@ extension Translations {
         "Before the first change, photo.jpg is copied to photo-original.jpg next to it.": "Перед первым изменением photo.jpg копируется рядом в photo-original.jpg.",
         "A copy with all the data stays next to it, named -original. Do not send that copy.": "Рядом останется копия со всеми данными, с пометкой -original. Её отправлять не нужно.",
         "Could not keep a copy of the original of %@. The file was not changed.": "Не удалось сохранить копию оригинала %@. Файл не изменён.",
+        "Restore Original…": "Вернуть оригинал…",
+        "Restore": "Вернуть",
+        "The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.": "Текущая версия будет заменена копией -original, несохранённые правки пропадут. Это нельзя отменить.",
+        "Replace the file with the -original copy next to it.": "Заменить файл копией -original, которая лежит рядом.",
+        "These files were not restored": "Эти файлы не восстановлены",
+        "Could not restore the original of %@": "Не удалось вернуть оригинал %@",
         "Enter a whole number": "Введите целое число",
     ]
 }

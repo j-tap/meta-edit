@@ -21,6 +21,8 @@ final class FileItem: Identifiable {
     /// Staged changes. A key present with a nil value means "remove this tag".
     private(set) var staged: [FieldKey: FieldValue?] = [:]
     private(set) var isWritable = true
+    /// Whether a copy of the original lies next to the file. Kept here because views ask on every render.
+    private(set) var hasOriginalCopy = false
     /// Grows with every read of the file, so a preview knows when to refresh.
     private(set) var revision = 0
     var error: String?
@@ -50,6 +52,7 @@ final class FileItem: Identifiable {
         var owners: [FieldKey: ProviderID] = [:]
         var values: [FieldKey: FieldValue] = [:]
         var isWritable = true
+        var hasOriginalCopy = false
         var error: String?
     }
 
@@ -58,6 +61,7 @@ final class FileItem: Identifiable {
         var snapshot = Snapshot()
         snapshot.providers = ProviderRegistry.providers(for: url)
         snapshot.isWritable = FileManager.default.isWritableFile(atPath: url.path)
+        snapshot.hasOriginalCopy = FileManager.default.fileExists(atPath: OriginalCopy.url(for: url).path)
         var errors: [String] = []
         for provider in snapshot.providers {
             do {
@@ -93,6 +97,7 @@ final class FileItem: Identifiable {
         owners = snapshot.owners
         values = snapshot.values
         isWritable = snapshot.isWritable
+        hasOriginalCopy = snapshot.hasOriginalCopy
         revision += 1
         error = snapshot.error
         // A staged value the file already holds is no longer a change, e.g. after a save that failed halfway.
@@ -188,6 +193,7 @@ final class FileItem: Identifiable {
                 }
                 throw error
             }
+            if current != url { OriginalCopy.follow(from: url, to: current) }
             if preserveModificationDate, !touchesDates, let modificationDate {
                 var resourceValues = URLResourceValues()
                 resourceValues.contentModificationDate = modificationDate
@@ -228,6 +234,17 @@ final class FileItem: Identifiable {
             error = failure.localizedDescription
             throw failure
         }
+    }
+
+    /// Puts the kept original back in place of the file and drops unsaved changes, which were made to what is now gone.
+    func restoreOriginal() async throws {
+        let url = url
+        let snapshot = try await Task.detached(priority: .userInitiated) {
+            try OriginalCopy.restore(url)
+            return Self.read(url)
+        }.value
+        staged = [:]
+        apply(snapshot)
     }
 
     /// Removes staged changes that still hold the values in `changes`.

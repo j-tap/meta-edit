@@ -12,7 +12,7 @@ only the tags change.
 
 - Clear metadata before sending a file: everything, location only, everything except the author, or the signature.
   A clean copy leaves your original untouched. Also in the Finder context menu, as Create Clean Copy.
-- Your files are safe: before the first change, `photo.jpg` is copied to `photo-original.jpg`. Can be turned off in Settings.
+- Your files are safe: before the first change, `photo.jpg` is copied to `photo-original.jpg`. Restore Original puts it back. Can be turned off in Settings.
 - Small marks in the list show what each file gives away: location, camera, author, AI, signature.
 - File names from tags and tags from file names. Shift photo dates for a camera set to the wrong time.
 - See what you are editing: thumbnails of pictures, documents and videos.

@@ -214,7 +214,7 @@ final class AppState {
     private func finishCopies(_ report: ClearReport) {
         showStatus(report.failed.isEmpty ? trPlural("Saved %d files", report.done.count) : tr("Saved %d, failed %d", report.done.count, report.failed.count))
         if !report.done.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(report.done) }
-        presentFailures(report)
+        presentFailures(report, title: tr("These files were not cleaned"))
     }
 
     func clearOriginals(_ files: [FileItem], preset: ClearPreset) {
@@ -229,18 +229,55 @@ final class AppState {
                 }
             }
             self.showStatus(report.failed.isEmpty ? trPlural("Saved %d files", report.done.count) : tr("Saved %d, failed %d", report.done.count, report.failed.count))
-            self.presentFailures(report)
+            self.presentFailures(report, title: tr("These files were not cleaned"))
         }
     }
 
-    /// A failure to clear must not go unnoticed: the user is about to send these files.
-    private func presentFailures(_ report: ClearReport) {
+    /// A failure here must not go unnoticed: the user counts on these files being clean or restored.
+    private func presentFailures(_ report: ClearReport, title: String) {
         guard !report.failed.isEmpty else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("These files were not cleaned")
+        alert.messageText = title
         alert.informativeText = report.failed.map { "\($0.name): \($0.reason)" }.joined(separator: "\n")
         alert.runModal()
+    }
+
+    // MARK: Restoring
+
+    var selectedFilesWithOriginals: [FileItem] { selectedFiles.filter(\.hasOriginalCopy) }
+    var canRestoreSelected: Bool { !isSaving && !selectedFilesWithOriginals.isEmpty }
+
+    /// Asks first, because the current version of the files is lost.
+    func requestRestore() {
+        let files = selectedFilesWithOriginals
+        guard !files.isEmpty else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = trPlural("Restore the original of %d files?", files.count)
+        alert.informativeText = tr("The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.")
+        alert.addButton(withTitle: tr("Restore"))
+        alert.addButton(withTitle: tr("Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        restoreOriginals(files)
+    }
+
+    @discardableResult
+    func restoreOriginals(_ files: [FileItem]) -> Task<Void, Never> {
+        saves.enqueue {
+            var report = ClearReport()
+            for file in files {
+                do {
+                    try await file.restoreOriginal()
+                    report.done.append(file.url)
+                } catch {
+                    file.error = error.localizedDescription
+                    report.failed.append((file.name, error.localizedDescription))
+                }
+            }
+            self.showStatus(report.failed.isEmpty ? trPlural("Restored %d files", report.done.count) : tr("Saved %d, failed %d", report.done.count, report.failed.count))
+            self.presentFailures(report, title: tr("These files were not restored"))
+        }
     }
 
     func requestNames() {

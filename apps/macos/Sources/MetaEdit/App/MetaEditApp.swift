@@ -34,6 +34,9 @@ struct MetaEditApp: App {
             CommandMenu(tr("Tools")) {
                 Button(tr("Clear Metadata…")) { state.requestClear() }
                     .disabled(!state.canClearSelected)
+                Button(tr("Restore Original…")) { state.requestRestore() }
+                    .disabled(!state.canRestoreSelected)
+                Divider()
                 Button(tr("Names and Tags…")) { state.requestNames() }
                     .disabled(state.selection.isEmpty)
                 Button(tr("Shift Dates…")) { state.requestDateShift() }

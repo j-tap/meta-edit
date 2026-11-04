@@ -15,6 +15,22 @@ enum OriginalCopy {
         file.deletingPathExtension().lastPathComponent.hasSuffix(suffix)
     }
 
+    /// Moves the copy along when its file gets a new name, unless a copy of that name exists.
+    static func follow(from old: URL, to new: URL) {
+        let source = url(for: old), destination = url(for: new)
+        guard source.path != destination.path, !FileManager.default.fileExists(atPath: destination.path) else { return }
+        try? FileManager.default.moveItem(at: source, to: destination)
+    }
+
+    /// Puts the copy back in place of the file, atomically: the file is either the old or the new version, never
+    /// a mix. Being a rename, it brings back the attributes and dates of the copy as they are.
+    static func restore(_ file: URL) throws {
+        let copy = url(for: file)
+        guard FileManager.default.fileExists(atPath: copy.path), Foundation.rename(copy.path, file.path) == 0 else {
+            throw MetadataError(tr("Could not restore the original of %@", file.lastPathComponent))
+        }
+    }
+
     /// Copies the file, with its attributes and dates, unless a copy exists: that one is older, so it stays.
     /// Returns the copy made now. A copy rather than a rename, so aliases and other apps keep finding the file.
     /// On APFS it is a clone that takes no space until the file changes.

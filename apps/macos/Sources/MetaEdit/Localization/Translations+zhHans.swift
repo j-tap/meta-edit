@@ -2,6 +2,8 @@ extension Translations {
     static let zhHansPlurals: [String: [String]] = [
         "%d files": ["%d 个文件"],
         "Added %d files": ["已添加 %d 个文件"],
+        "Restored %d files": ["已恢复 %d 个文件"],
+        "Restore the original of %d files?": ["要恢复 %d 个文件的原件吗？"],
         "Saved %d files": ["已保存 %d 个文件"],
         "Save changes to %d files?": ["是否保存对 %d 个文件的更改？"],
         "Change %d files?": ["是否修改 %d 个文件？"],
@@ -269,6 +271,12 @@ extension Translations {
         "Before the first change, photo.jpg is copied to photo-original.jpg next to it.": "首次更改前，photo.jpg 会在同一位置复制为 photo-original.jpg。",
         "A copy with all the data stays next to it, named -original. Do not send that copy.": "旁边会保留一份含全部数据的副本，文件名带 -original。请勿发送该副本。",
         "Could not keep a copy of the original of %@. The file was not changed.": "无法保留 %@ 的原文件副本。文件未更改。",
+        "Restore Original…": "恢复原件…",
+        "Restore": "恢复",
+        "The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.": "当前版本将被 -original 副本替换，未保存的更改将被丢弃。此操作无法撤销。",
+        "Replace the file with the -original copy next to it.": "用旁边的 -original 副本替换此文件。",
+        "These files were not restored": "这些文件未被恢复",
+        "Could not restore the original of %@": "无法恢复 %@ 的原件",
         "Enter a whole number": "请输入整数",
     ]
 }
