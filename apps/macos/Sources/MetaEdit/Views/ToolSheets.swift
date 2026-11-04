@@ -30,7 +30,8 @@ struct ClearSheet: View {
             }
             section(tr("Where to save")) {
                 radio(tr("Clean copy"), tr("The original stays as it is. You choose the folder."), isOn: keepsOriginals) { keepsOriginals = true }
-                radio(tr("Change the original"), tr("This cannot be undone."), isOn: !keepsOriginals) { keepsOriginals = false }
+                radio(tr("Change the original"), state.keepsOriginals ? tr("A copy with all the data stays next to it, named -original. Do not send that copy.") : tr("This cannot be undone."),
+                      isOn: !keepsOriginals) { keepsOriginals = false }
             }
             notices
             HStack {

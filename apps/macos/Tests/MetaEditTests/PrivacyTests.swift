@@ -1082,6 +1082,156 @@ final class PrivacyTests {
         #expect(!DateShift.canShift(load(song.url)))
     }
 
+    // MARK: Keeping the original
+
+    private func originalCopy(of url: URL) -> URL {
+        url.deletingLastPathComponent()
+            .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-original.\(url.pathExtension)")
+    }
+
+    private func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+    @Test(arguments: ["sample.jpg", "sample.png", "sample.heic", "sample.mp3", "sample.flac", "sample.mp4"])
+    func theFirstSaveKeepsTheOriginalAndLaterOnesLeaveIt(name: String) async throws {
+        let url = try copy(name, as: "keep-\(name)")
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("First"), for: .general(.title))
+        try await save(item)
+
+        let kept = originalCopy(of: url)
+        #expect(try Data(contentsOf: kept) == before)
+        #expect(item.url == url)
+        #expect(item.values[.general(.title)] == .text("First"))
+        #expect(try Data(contentsOf: url) != before)
+        // The copy is still a working file of the same kind.
+        #expect(load(kept).values[.general(.title)] != .text("First"))
+
+        item.stage(.text("Second"), for: .general(.title))
+        try await save(item)
+        #expect(load(url).values[.general(.title)] == .text("Second"))
+        #expect(try Data(contentsOf: kept) == before)
+    }
+
+    @Test func theCopyKeepsAttributesAndDates() async throws {
+        let url = try copy("sample.jpg", as: "dated.jpg")
+        let tagged = load(url)
+        tagged.stage(.text("private note"), for: FileField.comment.key)
+        try await save(tagged)
+        #expect(!exists(originalCopy(of: url)))
+        let date = Date(timeIntervalSince1970: 1_500_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+
+        let item = load(url)
+        item.stage(.text("Title"), for: .general(.title))
+        try await save(item)
+        let kept = load(originalCopy(of: url))
+        #expect(kept.values[FileField.comment.key] == .text("private note"))
+        #expect(kept.values[FileField.modified.key] == .date(date))
+    }
+
+    @Test func changesOutsideTheContentMakeNoCopy() async throws {
+        let url = try copy("sample.jpg", as: "outside.jpg")
+        let item = load(url)
+        item.stage(.list(["Red"]), for: FileField.tags.key)
+        item.stage(.text("note"), for: FileField.comment.key)
+        try await save(item)
+        item.stage(.text("renamed.jpg"), for: FileField.name.key)
+        try await save(item)
+        #expect(item.name == "renamed.jpg")
+        let names = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        #expect(!names.contains { $0.contains("-original") }, "\(names)")
+    }
+
+    @Test func renamingAndEditingTogetherKeepTheOldName() async throws {
+        let url = try copy("sample.mp3", as: "old.mp3")
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("Title"), for: .general(.title))
+        item.stage(.text("new.mp3"), for: FileField.name.key)
+        try await save(item)
+        #expect(item.name == "new.mp3")
+        #expect(try Data(contentsOf: originalCopy(of: url)) == before)
+    }
+
+    @Test func anExistingCopyIsNeverOverwritten() async throws {
+        let url = try copy("sample.jpg", as: "taken.jpg")
+        let other = Data("someone else's file".utf8)
+        try other.write(to: originalCopy(of: url))
+        let item = load(url)
+        item.stage(.text("Title"), for: .general(.title))
+        try await save(item)
+        #expect(try Data(contentsOf: originalCopy(of: url)) == other)
+        #expect(load(url).values[.general(.title)] == .text("Title"))
+    }
+
+    @Test func turningItOffMakesNoCopy() async throws {
+        let url = try copy("sample.jpg", as: "off.jpg")
+        let item = load(url)
+        item.stage(.text("Title"), for: .general(.title))
+        try await item.save(preserveModificationDate: true, onlyWhereEmpty: [], keepsOriginal: false)
+        #expect(!exists(originalCopy(of: url)))
+    }
+
+    @Test func aFolderThatForbidsTheCopyLeavesTheFileAlone() async throws {
+        let folder = tempDir.appendingPathComponent("locked")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("photo.jpg")
+        try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent("sample.jpg"), to: url)
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("Title"), for: .general(.title))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        await #expect(throws: (any Error).self) { try await self.save(item) }
+        #expect(try Data(contentsOf: url) == before)
+        #expect(item.isDirty)
+        #expect(item.error != nil)
+    }
+
+    @Test func aFailedWriteRemovesItsCopyAndLeavesTheFile() async throws {
+        // A record with a number: text cannot be written there, so the write fails after the copy was made.
+        let numbers = CBOR.map([CBOR.Entry(key: .text("n"), value: .unsigned(5))])
+        let record = superbox("c2pa", [superbox("m", [superbox("c2pa.assertions", [superbox("x", [box("cbor", numbers.encoded)])])])])
+        let url = try png(adding: pngChunk("caBX", record))
+        let before = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("not a number"), for: .c2pa("x: n"))
+        await #expect(throws: (any Error).self) { try await self.save(item) }
+        #expect(try Data(contentsOf: url) == before)
+        #expect(!exists(originalCopy(of: url)))
+        #expect(item.isDirty)
+    }
+
+    @Test func cleanCopiesLeaveNoOriginalAndClearingAnOriginalDoes() async throws {
+        let url = try copy("sample.jpg", as: "trip.jpg")
+        guard try runExifTool(identifying, url) else { return }
+        let folder = tempDir.appendingPathComponent("clean")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let cleanCopy = try await CleanCopy.make(of: url, in: folder, preset: .everything)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == [cleanCopy.lastPathComponent])
+        #expect(!exists(originalCopy(of: url)))
+
+        let item = load(url)
+        try await item.clear(.everything, preserveModificationDate: true)
+        try expectClean(url, file: "cleared")
+        // The copy kept next to it still holds the private data, which is why the dialog warns about it.
+        #expect(!leaks(in: try #require(try exifTags(originalCopy(of: url)))).isEmpty)
+    }
+
+    @Test func addingAFolderSkipsOriginalCopies() async throws {
+        let folder = tempDir.appendingPathComponent("album")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for name in ["song.mp3", "song-original.mp3"] {
+            try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent("sample.mp3"), to: folder.appendingPathComponent(name))
+        }
+        let state = AppState()
+        await state.addURLs([folder]).value
+        #expect(state.files.map(\.name) == ["song.mp3"])
+        await state.addURLs([folder.appendingPathComponent("song-original.mp3")]).value
+        #expect(state.files.count == 2)
+    }
+
     // MARK: Previews
 
     @Test func previewsExistForDifferentKinds() async throws {

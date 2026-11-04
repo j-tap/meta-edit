@@ -50,7 +50,7 @@ extension FileItem {
     }
 
     /// Stages what the preset removes and saves, then writes back what it keeps.
-    func clear(_ preset: ClearPreset, preserveModificationDate: Bool) async throws {
+    func clear(_ preset: ClearPreset, preserveModificationDate: Bool, keepsOriginal: Bool = true) async throws {
         guard hasSomethingToClear(preset) else { return }
         let kept = preset.keptKeys.compactMap { key in values[key].map { (key, $0) } }
         switch preset {
@@ -58,10 +58,10 @@ extension FileItem {
         case .location: stage(nil, for: .embeddedLocation)
         case .signature: stageCredentialsRemoval()
         }
-        try await save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: [])
+        try await save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: [], keepsOriginal: keepsOriginal)
         guard !kept.isEmpty else { return }
         for (key, value) in kept { stage(value, for: key) }
-        try await save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: [])
+        try await save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: [], keepsOriginal: keepsOriginal)
     }
 }
 
@@ -101,7 +101,8 @@ enum CleanCopy {
             let snapshot = await Task.detached(priority: .userInitiated) { FileItem.read(copy) }.value
             let item = FileItem(url: copy)
             item.apply(snapshot)
-            try await item.clear(preset, preserveModificationDate: true)
+            // The original of this copy is the file it was made from, which stays as it is.
+            try await item.clear(preset, preserveModificationDate: true, keepsOriginal: false)
             return item.url
         } catch {
             try? FileManager.default.removeItem(at: copy)

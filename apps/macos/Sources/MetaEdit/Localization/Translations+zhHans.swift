@@ -265,6 +265,10 @@ extension Translations {
         "Hours": "小时",
         "Minutes": "分钟",
         "Files without a date and time are skipped: %d": "将跳过没有日期和时间的文件：%d",
+        "Keep a copy of the original when saving": "保存时保留原文件副本",
+        "Before the first change, photo.jpg is copied to photo-original.jpg next to it.": "首次更改前，photo.jpg 会在同一位置复制为 photo-original.jpg。",
+        "A copy with all the data stays next to it, named -original. Do not send that copy.": "旁边会保留一份含全部数据的副本，文件名带 -original。请勿发送该副本。",
+        "Could not keep a copy of the original of %@. The file was not changed.": "无法保留 %@ 的原文件副本。文件未更改。",
         "Enter a whole number": "请输入整数",
     ]
 }

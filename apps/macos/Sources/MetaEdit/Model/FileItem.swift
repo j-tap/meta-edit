@@ -166,16 +166,27 @@ final class FileItem: Identifiable {
         let owners: [FieldKey: ProviderID]
         let changes: [FieldKey: FieldValue?]
         let preserveModificationDate: Bool
+        let keepsOriginal: Bool
 
         /// Writes the changes through every provider and returns the file URL afterwards (it changes on rename).
         func run() throws -> URL {
             let modificationDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             let touchesDates = !FileAttributesProvider.dateKeys.isDisjoint(with: changes.keys)
+            let changesContent = changes.keys.contains { owners[$0] != .file }
+            let original = keepsOriginal && changesContent ? try OriginalCopy.keep(of: url) : nil
             var current = url
-            for provider in providers {
-                let mine = changes.filter { owners[$0.key] == provider.id }
-                guard !mine.isEmpty else { continue }
-                current = try provider.write(url: current, changes: mine)
+            do {
+                for provider in providers {
+                    let mine = changes.filter { owners[$0.key] == provider.id }
+                    guard !mine.isEmpty else { continue }
+                    current = try provider.write(url: current, changes: mine)
+                }
+            } catch {
+                // Kept if the write got anywhere: then this copy is the only good version of the file.
+                if let original, FileManager.default.contentsEqual(atPath: original.path, andPath: current.path) {
+                    try? FileManager.default.removeItem(at: original)
+                }
+                throw error
             }
             if preserveModificationDate, !touchesDates, let modificationDate {
                 var resourceValues = URLResourceValues()
@@ -189,7 +200,7 @@ final class FileItem: Identifiable {
     /// Writes staged changes in the background, then re-reads the file.
     /// On success the written changes are unstaged; changes made while the write ran stay staged.
     /// On failure every change stays staged except those the file now holds, and `error` explains what went wrong.
-    func save(preserveModificationDate: Bool, onlyWhereEmpty: Set<FieldKey>) async throws {
+    func save(preserveModificationDate: Bool, onlyWhereEmpty: Set<FieldKey>, keepsOriginal: Bool = true) async throws {
         let saving = staged
         let changes = saving.filter { key, _ in
             guard onlyWhereEmpty.contains(key), let existing = values[key] else { return true }
@@ -201,7 +212,7 @@ final class FileItem: Identifiable {
         }
         let plan = WritePlan(
             url: url, providers: providers, owners: owners, changes: changes,
-            preserveModificationDate: preserveModificationDate
+            preserveModificationDate: preserveModificationDate, keepsOriginal: keepsOriginal
         )
         let (result, snapshot) = await Task.detached(priority: .userInitiated) {
             let result = Result { try plan.run() }

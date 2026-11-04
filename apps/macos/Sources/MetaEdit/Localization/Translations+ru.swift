@@ -265,6 +265,10 @@ extension Translations {
         "Hours": "Часы",
         "Minutes": "Минуты",
         "Files without a date and time are skipped: %d": "Файлы без даты и времени будут пропущены: %d",
+        "Keep a copy of the original when saving": "Сохранять копию оригинала при записи",
+        "Before the first change, photo.jpg is copied to photo-original.jpg next to it.": "Перед первым изменением photo.jpg копируется рядом в photo-original.jpg.",
+        "A copy with all the data stays next to it, named -original. Do not send that copy.": "Рядом останется копия со всеми данными, с пометкой -original. Её отправлять не нужно.",
+        "Could not keep a copy of the original of %@. The file was not changed.": "Не удалось сохранить копию оригинала %@. Файл не изменён.",
         "Enter a whole number": "Введите целое число",
     ]
 }

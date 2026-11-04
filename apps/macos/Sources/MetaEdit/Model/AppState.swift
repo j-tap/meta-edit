@@ -8,6 +8,7 @@ final class AppState {
     static let shared = AppState()
 
     private static let preserveModificationDateKey = "preserveModificationDate"
+    private static let keepsOriginalsKey = "keepsOriginals"
     /// How long a status message replaces the file count under the list.
     private static let statusDuration: Duration = .seconds(4)
 
@@ -23,11 +24,17 @@ final class AppState {
         didSet { UserDefaults.standard.set(preserveModificationDate, forKey: Self.preserveModificationDateKey) }
     }
 
+    /// Whether saving keeps the original next to the file. See "Keeping the original" in docs/metadata-schema.md.
+    var keepsOriginals: Bool {
+        didSet { UserDefaults.standard.set(keepsOriginals, forKey: Self.keepsOriginalsKey) }
+    }
+
     private let loads = SerialTaskQueue()
     private let saves = SerialTaskQueue()
     @ObservationIgnored private var statusReset: Task<Void, Never>?
 
     init() {
+        keepsOriginals = UserDefaults.standard.object(forKey: Self.keepsOriginalsKey) as? Bool ?? true
         preserveModificationDate = UserDefaults.standard.object(forKey: Self.preserveModificationDateKey) as? Bool ?? true
     }
 
@@ -106,7 +113,7 @@ final class AppState {
                 ) else { continue }
                 var found: [URL] = []
                 for case let child as URL in enumerator {
-                    if (try? child.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                    if (try? child.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true, !OriginalCopy.isOriginalCopy(child) {
                         found.append(child)
                     }
                 }
@@ -215,7 +222,7 @@ final class AppState {
             var report = ClearReport()
             for file in files {
                 do {
-                    try await file.clear(preset, preserveModificationDate: self.preserveModificationDate)
+                    try await file.clear(preset, preserveModificationDate: self.preserveModificationDate, keepsOriginal: self.keepsOriginals)
                     report.done.append(file.url)
                 } catch {
                     report.failed.append((file.name, error.localizedDescription))
@@ -272,7 +279,7 @@ final class AppState {
         var failed = 0
         for file in files {
             do {
-                try await file.save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: onlyWhereEmpty)
+                try await file.save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: onlyWhereEmpty, keepsOriginal: keepsOriginals)
             } catch {
                 failed += 1
             }

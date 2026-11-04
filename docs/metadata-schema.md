@@ -269,6 +269,20 @@ without a time, such as a year alone, are left alone. The result is staged like 
 The platform file manager offers Create Clean Copy for selected files. It makes a copy next to each original, with
 everything removed, named `photo (clean).jpg`, and selects the copies.
 
+## Keeping the original
+
+Before the first change to the content of a file, the app keeps its original next to it: `photo.jpg` is saved, and
+`photo-original.jpg` holds what it was, with its attributes and dates. The suffix is the same in every language.
+
+- It is on by default. Settings can turn it off.
+- An existing `-original` file is never overwritten, so it stays the oldest version, whatever is saved later.
+- If the original cannot be kept, the save fails and the file stays as it was.
+- If a save fails and the file did not change, the original kept for that save is removed again.
+- Changes outside the content make no copy: name, dates, Finder tags, Finder comment, "where from".
+- A clean copy makes no copy either, because its original is not touched.
+- Adding a folder skips `-original` files, so they are not edited by accident. They can still be added one by one.
+- Clearing the original keeps a copy too, and that copy still holds the private data. The dialog says so.
+
 ## Write rules
 
 1. Never re-encode or recompress. Only metadata blocks are rewritten; the payload is copied byte for byte or left in place.
@@ -283,3 +297,4 @@ everything removed, named `photo (clean).jpg`, and selects the copies.
    carry over extended attributes, permissions and creation date.
 8. After a write, re-read the file and show what is actually stored.
 9. Any error leaves the original file untouched and is reported per file; other files in the batch continue.
+10. The original is kept before the first change to its content; see "Keeping the original".
