@@ -286,7 +286,12 @@ Before the first change to the content of a file, the app keeps its original nex
 
 Restore Original puts the copy back in place of the file, for the selected files that have one. The file keeps its
 current name and gets back the content, attributes and dates of the copy. The copy is used up, and unsaved changes are
-dropped. The app asks first, because the current version is lost.
+dropped, so the app asks first.
+
+The current version is not lost: it goes to the Trash as `photo-before-restore.jpg`, the way the platform handles any
+file it replaces. A copy is made before anything changes, so a file of that name exists at every moment. On a volume
+without a Trash, such as a network share, `photo-before-restore.jpg` stays next to the file. If that copy cannot be
+made, the restore fails and the file stays as it is.
 
 ## Write rules
 

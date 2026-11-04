@@ -255,7 +255,7 @@ final class AppState {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = trPlural("Restore the original of %d files?", files.count)
-        alert.informativeText = tr("The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.")
+        alert.informativeText = tr("The current version goes to the Trash, and unsaved changes are dropped.")
         alert.addButton(withTitle: tr("Restore"))
         alert.addButton(withTitle: tr("Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -263,12 +263,12 @@ final class AppState {
     }
 
     @discardableResult
-    func restoreOriginals(_ files: [FileItem]) -> Task<Void, Never> {
+    func restoreOriginals(_ files: [FileItem], trash: @escaping @Sendable (URL) throws -> Void = OriginalCopy.moveToTrash) -> Task<Void, Never> {
         saves.enqueue {
             var report = ClearReport()
             for file in files {
                 do {
-                    try await file.restoreOriginal()
+                    try await file.restoreOriginal(trash: trash)
                     report.done.append(file.url)
                 } catch {
                     file.error = error.localizedDescription

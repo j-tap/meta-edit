@@ -1158,7 +1158,7 @@ final class PrivacyTests {
         item.stage(.text("newer.mp3"), for: FileField.name.key)
         try await save(item)
         #expect(try Data(contentsOf: originalCopy(of: item.url)) == before)
-        try await item.restoreOriginal()
+        try await item.restoreOriginal(trash: testTrash)
         #expect(item.name == "newer.mp3")
         #expect(try Data(contentsOf: item.url) == before)
     }
@@ -1176,7 +1176,7 @@ final class PrivacyTests {
         #expect(item.hasOriginalCopy)
 
         item.stage(.text("Unsaved"), for: .general(.title))
-        try await item.restoreOriginal()
+        try await item.restoreOriginal(trash: testTrash)
         #expect(try Data(contentsOf: url) == before)
         #expect(!exists(originalCopy(of: url)))
         #expect(!item.hasOriginalCopy)
@@ -1190,12 +1190,72 @@ final class PrivacyTests {
         #expect(try Data(contentsOf: originalCopy(of: url)) == before)
     }
 
+    /// Stands in for the system Trash, so tests leave nothing in the real one.
+    private var testTrash: @Sendable (URL) throws -> Void {
+        let folder = tempDir.appendingPathComponent("trash")
+        return { file in
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: file, to: folder.appendingPathComponent(file.lastPathComponent))
+        }
+    }
+
+    @Test func restoringSendsTheCurrentVersionToTheTrash() async throws {
+        let url = try copy("sample.jpg", as: "current.jpg")
+        let first = try Data(contentsOf: url)
+        let item = load(url)
+        item.stage(.text("Edited"), for: .general(.title))
+        try await save(item)
+        let edited = try Data(contentsOf: url)
+        try await item.restoreOriginal(trash: testTrash)
+        #expect(try Data(contentsOf: url) == first)
+        let trashed = tempDir.appendingPathComponent("trash/current-before-restore.jpg")
+        #expect(try Data(contentsOf: trashed) == edited)
+        #expect(load(trashed).values[.general(.title)] == .text("Edited"))
+        #expect(!exists(tempDir.appendingPathComponent("current-before-restore.jpg")))
+    }
+
+    @Test func withoutATrashTheCurrentVersionStaysNextToTheFile() async throws {
+        let url = try copy("sample.jpg", as: "network.jpg")
+        let item = load(url)
+        item.stage(.text("Edited"), for: .general(.title))
+        try await save(item)
+        let edited = try Data(contentsOf: url)
+        struct NoTrash: Error {}
+        try await item.restoreOriginal(trash: { _ in throw NoTrash() })
+        #expect(try Data(contentsOf: tempDir.appendingPathComponent("network-before-restore.jpg")) == edited)
+        #expect(item.currentValue(for: .general(.title)) != .text("Edited"))
+        // A second round does not overwrite the first one.
+        item.stage(.text("Edited again"), for: .general(.title))
+        try await save(item)
+        let again = try Data(contentsOf: url)
+        try await item.restoreOriginal(trash: { _ in throw NoTrash() })
+        #expect(try Data(contentsOf: tempDir.appendingPathComponent("network-before-restore 2.jpg")) == again)
+        #expect(try Data(contentsOf: tempDir.appendingPathComponent("network-before-restore.jpg")) == edited)
+    }
+
+    @Test func ifTheCurrentVersionCannotBeCopiedNothingChanges() async throws {
+        let folder = tempDir.appendingPathComponent("locked-restore")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("photo.jpg")
+        try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent("sample.jpg"), to: url)
+        let item = load(url)
+        item.stage(.text("Edited"), for: .general(.title))
+        try await save(item)
+        let edited = try Data(contentsOf: url)
+        let original = try Data(contentsOf: originalCopy(of: url))
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        await #expect(throws: (any Error).self) { try await item.restoreOriginal(trash: self.testTrash) }
+        #expect(try Data(contentsOf: url) == edited)
+        #expect(try Data(contentsOf: originalCopy(of: url)) == original)
+    }
+
     @Test func restoringWithoutACopyFailsAndLeavesTheFile() async throws {
         let url = try copy("sample.jpg", as: "nocopy.jpg")
         let before = try Data(contentsOf: url)
         let item = load(url)
         item.stage(.text("Staged"), for: .general(.title))
-        await #expect(throws: (any Error).self) { try await item.restoreOriginal() }
+        await #expect(throws: (any Error).self) { try await item.restoreOriginal(trash: testTrash) }
         #expect(try Data(contentsOf: url) == before)
         #expect(item.isDirty)
     }
@@ -1211,7 +1271,7 @@ final class PrivacyTests {
         state.selection = [good.id, other.id]
         #expect(state.selectedFilesWithOriginals.map(\.name) == ["good.jpg"])
         #expect(state.canRestoreSelected)
-        await state.restoreOriginals(state.selectedFilesWithOriginals).value
+        await state.restoreOriginals(state.selectedFilesWithOriginals, trash: testTrash).value
         #expect(try Data(contentsOf: good.url) == goodBefore)
         #expect(!state.canRestoreSelected)
     }

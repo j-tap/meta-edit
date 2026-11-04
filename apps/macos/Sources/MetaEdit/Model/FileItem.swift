@@ -237,10 +237,10 @@ final class FileItem: Identifiable {
     }
 
     /// Puts the kept original back in place of the file and drops unsaved changes, which were made to what is now gone.
-    func restoreOriginal() async throws {
+    func restoreOriginal(trash: @escaping @Sendable (URL) throws -> Void = OriginalCopy.moveToTrash) async throws {
         let url = url
         let snapshot = try await Task.detached(priority: .userInitiated) {
-            try OriginalCopy.restore(url)
+            try OriginalCopy.restore(url, trash: trash)
             return Self.read(url)
         }.value
         staged = [:]

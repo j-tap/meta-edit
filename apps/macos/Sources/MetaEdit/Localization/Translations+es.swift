@@ -273,7 +273,7 @@ extension Translations {
         "Could not keep a copy of the original of %@. The file was not changed.": "No se pudo conservar una copia del original de %@. El archivo no se modificó.",
         "Restore Original…": "Restaurar original…",
         "Restore": "Restaurar",
-        "The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.": "La versión actual se sustituye por la copia -original y se descartan los cambios sin guardar. Esto no se puede deshacer.",
+        "The current version goes to the Trash, and unsaved changes are dropped.": "La versión actual va a la Papelera y se descartan los cambios sin guardar.",
         "Replace the file with the -original copy next to it.": "Sustituye el archivo por la copia -original que está a su lado.",
         "These files were not restored": "Estos archivos no se restauraron",
         "Could not restore the original of %@": "No se pudo restaurar el original de %@",

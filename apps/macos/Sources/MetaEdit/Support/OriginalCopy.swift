@@ -22,13 +22,40 @@ enum OriginalCopy {
         try? FileManager.default.moveItem(at: source, to: destination)
     }
 
-    /// Puts the copy back in place of the file, atomically: the file is either the old or the new version, never
-    /// a mix. Being a rename, it brings back the attributes and dates of the copy as they are.
-    static func restore(_ file: URL) throws {
+    /// Sends a file to the system Trash.
+    static let moveToTrash: @Sendable (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+
+    /// Puts the copy back in place of the file. The current version goes to the Trash first, as a copy of its own, so
+    /// the file exists at every moment and no step can lose it. Where there is no Trash, that copy stays next to the file.
+    /// The last step is a rename, atomic, which brings back the attributes and dates of the original as they are.
+    static func restore(_ file: URL, trash: @Sendable (URL) throws -> Void = moveToTrash) throws {
+        let failure = MetadataError(tr("Could not restore the original of %@", file.lastPathComponent))
         let copy = url(for: file)
-        guard FileManager.default.fileExists(atPath: copy.path), Foundation.rename(copy.path, file.path) == 0 else {
-            throw MetadataError(tr("Could not restore the original of %@", file.lastPathComponent))
+        guard FileManager.default.fileExists(atPath: copy.path) else { throw failure }
+        let current = currentVersionURL(for: file)
+        do {
+            try FileManager.default.copyItem(at: file, to: current)
+        } catch {
+            throw failure
         }
+        try? trash(current)
+        guard Foundation.rename(copy.path, file.path) == 0 else { throw failure }
+    }
+
+    private static func currentVersionURL(for file: URL) -> URL {
+        let folder = file.deletingLastPathComponent()
+        let stem = file.deletingPathExtension().lastPathComponent + "-before-restore"
+        func candidate(_ name: String) -> URL {
+            let url = folder.appendingPathComponent(name)
+            return file.pathExtension.isEmpty ? url : url.appendingPathExtension(file.pathExtension)
+        }
+        var result = candidate(stem)
+        var number = 2
+        while FileManager.default.fileExists(atPath: result.path) {
+            result = candidate("\(stem) \(number)")
+            number += 1
+        }
+        return result
     }
 
     /// Copies the file, with its attributes and dates, unless a copy exists: that one is older, so it stays.

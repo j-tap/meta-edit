@@ -273,7 +273,7 @@ extension Translations {
         "Could not keep a copy of the original of %@. The file was not changed.": "无法保留 %@ 的原文件副本。文件未更改。",
         "Restore Original…": "恢复原件…",
         "Restore": "恢复",
-        "The current version is replaced by the -original copy, and unsaved changes are dropped. This cannot be undone.": "当前版本将被 -original 副本替换，未保存的更改将被丢弃。此操作无法撤销。",
+        "The current version goes to the Trash, and unsaved changes are dropped.": "当前版本将移到废纸篓，未保存的更改将被丢弃。",
         "Replace the file with the -original copy next to it.": "用旁边的 -original 副本替换此文件。",
         "These files were not restored": "这些文件未被恢复",
         "Could not restore the original of %@": "无法恢复 %@ 的原件",
