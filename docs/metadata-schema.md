@@ -271,20 +271,32 @@ everything removed, named `photo (clean).jpg`, and selects the copies.
 
 ## Keeping the original
 
-Before the first change to the content of a file, the app keeps its original next to it: `photo.jpg` is saved, and
-`photo-original.jpg` holds what it was, with its attributes and dates. The suffix is the same in every language.
+The first rule of the app: a file is never lost or damaged because of it, and the user can always get the original back.
 
-- It is on by default. Settings can turn it off.
-- An existing `-original` file is never overwritten, so it stays the oldest version, whatever is saved later.
-- If the original cannot be kept, the save fails and the file stays as it was.
-- If a save fails and the file did not change, the original kept for that save is removed again.
-- Changes outside the content make no copy: name, dates, Finder tags, Finder comment, "where from".
-- A clean copy makes no copy either, because its original is not touched.
-- Adding a folder skips `-original` files, so they are not edited by accident. They can still be added one by one.
-- Clearing the original keeps a copy too, and that copy still holds the private data. The dialog says so.
+Before existing data in a file first changes, the app keeps the original next to it: `photo.jpg` is saved, and
+`photo-original.jpg` holds what it was, with its attributes and dates. There is no setting to turn this off.
+
+- Existing data means the content of the file, and also Finder tags, comment, "where from" and dates that already have
+  a value. Filling an empty attribute or renaming makes no copy: nothing is lost, and a name can always be changed back.
+- A copy is made once and never overwritten, so it stays the oldest version, whatever is saved later.
+- The app marks its copies with an extended attribute. A file that merely has such a name is left alone and never used
+  for restoring; the copy then gets the next free name, `photo-original 2.jpg`.
+- If the copy cannot be made, or differs from the file, the save fails and the file stays as it was.
 - Renaming a file renames its copy too, so the two stay together.
+- A clean copy makes no copy of its own, because its original is not touched.
+- Adding a folder skips the app's copies, so they are not edited by accident. They can still be added one by one.
+- Clearing the original keeps a copy too, and that copy still holds the private data. The dialog says so.
 
-Restore Original puts the copy back in place of the file, for the selected files that have one. The file keeps its
+Every save that changes the content also takes a safety copy, hidden and removed afterwards, and checks the result:
+
+- the file can still be read by every provider;
+- the dimensions, duration, sample rate and channels are the same;
+- an image still decodes to the same pixels.
+
+If the write fails or the check does not pass, the safety copy goes back in place of the file and the error is reported.
+The file is then exactly what it was before that save.
+
+Restore Original puts the kept copy back in place of the file, for the selected files that have one. The file keeps its
 current name and gets back the content, attributes and dates of the copy. The copy is used up, and unsaved changes are
 dropped, so the app asks first.
 
@@ -292,6 +304,9 @@ The current version is not lost: it goes to the Trash as `photo-before-restore.j
 file it replaces. A copy is made before anything changes, so a file of that name exists at every moment. On a volume
 without a Trash, such as a network share, `photo-before-restore.jpg` stays next to the file. If that copy cannot be
 made, the restore fails and the file stays as it is.
+
+Remove Original Copies sends the copies of the selected files to the Trash, once the user is happy with the result. It
+asks first and removes only copies the app made.
 
 ## Write rules
 

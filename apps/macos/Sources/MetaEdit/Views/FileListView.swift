@@ -22,6 +22,10 @@ struct FileListView: View {
                                 if !state.selection.contains(file.id) { state.selection = [file.id] }
                                 state.requestRestore()
                             }
+                            Button(tr("Remove Original Copies…")) {
+                                if !state.selection.contains(file.id) { state.selection = [file.id] }
+                                state.requestRemovingCopies()
+                            }
                         }
                         Divider()
                         Button(tr("Remove from List")) { state.remove([file.id]) }

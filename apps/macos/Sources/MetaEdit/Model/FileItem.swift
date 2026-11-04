@@ -61,7 +61,7 @@ final class FileItem: Identifiable {
         var snapshot = Snapshot()
         snapshot.providers = ProviderRegistry.providers(for: url)
         snapshot.isWritable = FileManager.default.isWritableFile(atPath: url.path)
-        snapshot.hasOriginalCopy = FileManager.default.fileExists(atPath: OriginalCopy.url(for: url).path)
+        snapshot.hasOriginalCopy = OriginalCopy.find(for: url) != nil
         var errors: [String] = []
         for provider in snapshot.providers {
             do {
@@ -172,13 +172,35 @@ final class FileItem: Identifiable {
         let changes: [FieldKey: FieldValue?]
         let preserveModificationDate: Bool
         let keepsOriginal: Bool
+        let existing: [FieldKey: FieldValue]
+        let hadReadError: Bool
 
         /// Writes the changes through every provider and returns the file URL afterwards (it changes on rename).
+        /// Whatever goes wrong, the file ends up as it was. See "Keeping the original" in docs/metadata-schema.md.
         func run() throws -> URL {
             let modificationDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             let touchesDates = !FileAttributesProvider.dateKeys.isDisjoint(with: changes.keys)
             let changesContent = changes.keys.contains { owners[$0] != .file }
-            let original = keepsOriginal && changesContent ? try OriginalCopy.keep(of: url) : nil
+            // Filling an empty attribute loses nothing, and a name can be changed back.
+            let replacesAttribute = changes.keys.contains { $0 != FileField.name.key && owners[$0] == .file && existing[$0] != nil }
+            let keptCopy = keepsOriginal && (changesContent || replacesAttribute) ? try OriginalCopy.keep(of: url) : nil
+
+            func dropKeptCopy() {
+                if let keptCopy, FileManager.default.contentsEqual(atPath: keptCopy.path, andPath: url.path) {
+                    try? FileManager.default.removeItem(at: keptCopy)
+                }
+            }
+            let saveGuard: SaveGuard?
+            do {
+                saveGuard = changesContent
+                    ? try SaveGuard(file: url, values: existing, hadReadError: hadReadError, isImage: owners.values.contains(.imageIO))
+                    : nil
+            } catch {
+                dropKeptCopy()
+                throw error
+            }
+            defer { saveGuard?.discard() }
+
             var current = url
             do {
                 for provider in providers {
@@ -186,11 +208,11 @@ final class FileItem: Identifiable {
                     guard !mine.isEmpty else { continue }
                     current = try provider.write(url: current, changes: mine)
                 }
+                try saveGuard?.check(current)
             } catch {
-                // Kept if the write got anywhere: then this copy is the only good version of the file.
-                if let original, FileManager.default.contentsEqual(atPath: original.path, andPath: current.path) {
-                    try? FileManager.default.removeItem(at: original)
-                }
+                if current != url { _ = Foundation.rename(current.path, url.path) }
+                saveGuard?.putBack(at: url)
+                dropKeptCopy()
                 throw error
             }
             if current != url { OriginalCopy.follow(from: url, to: current) }
@@ -218,7 +240,8 @@ final class FileItem: Identifiable {
         }
         let plan = WritePlan(
             url: url, providers: providers, owners: owners, changes: changes,
-            preserveModificationDate: preserveModificationDate, keepsOriginal: keepsOriginal
+            preserveModificationDate: preserveModificationDate, keepsOriginal: keepsOriginal,
+            existing: values, hadReadError: error != nil
         )
         let (result, snapshot) = await Task.detached(priority: .userInitiated) {
             let result = Result { try plan.run() }
@@ -245,6 +268,16 @@ final class FileItem: Identifiable {
         }.value
         staged = [:]
         apply(snapshot)
+    }
+
+    /// Sends the kept original to the Trash, once the user is happy with the result.
+    func removeOriginalCopy(trash: @escaping @Sendable (URL) throws -> Void = OriginalCopy.moveToTrash) async throws {
+        let url = url
+        let found = try await Task.detached(priority: .userInitiated) {
+            try OriginalCopy.remove(for: url, trash: trash)
+            return OriginalCopy.find(for: url) != nil
+        }.value
+        hasOriginalCopy = found
     }
 
     /// Removes staged changes that still hold the values in `changes`.

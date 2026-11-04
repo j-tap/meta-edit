@@ -17,6 +17,9 @@ struct FileAttributesProvider: MetadataProvider {
     func supports(_ url: URL) -> Bool { true }
 
     func read(url: URL) throws -> ProviderData {
+        // A URL keeps the values it has read. After a save or a restore they would be those of the old file.
+        var url = url
+        url.removeAllCachedResourceValues()
         let values = try url.resourceValues(forKeys: [
             .nameKey, .creationDateKey, .contentModificationDateKey, .tagNamesKey,
             .fileSizeKey, .contentTypeKey, .localizedTypeDescriptionKey,

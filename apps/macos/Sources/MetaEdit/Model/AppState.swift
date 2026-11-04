@@ -8,7 +8,6 @@ final class AppState {
     static let shared = AppState()
 
     private static let preserveModificationDateKey = "preserveModificationDate"
-    private static let keepsOriginalsKey = "keepsOriginals"
     /// How long a status message replaces the file count under the list.
     private static let statusDuration: Duration = .seconds(4)
 
@@ -24,17 +23,11 @@ final class AppState {
         didSet { UserDefaults.standard.set(preserveModificationDate, forKey: Self.preserveModificationDateKey) }
     }
 
-    /// Whether saving keeps the original next to the file. See "Keeping the original" in docs/metadata-schema.md.
-    var keepsOriginals: Bool {
-        didSet { UserDefaults.standard.set(keepsOriginals, forKey: Self.keepsOriginalsKey) }
-    }
-
     private let loads = SerialTaskQueue()
     private let saves = SerialTaskQueue()
     @ObservationIgnored private var statusReset: Task<Void, Never>?
 
     init() {
-        keepsOriginals = UserDefaults.standard.object(forKey: Self.keepsOriginalsKey) as? Bool ?? true
         preserveModificationDate = UserDefaults.standard.object(forKey: Self.preserveModificationDateKey) as? Bool ?? true
     }
 
@@ -222,7 +215,7 @@ final class AppState {
             var report = ClearReport()
             for file in files {
                 do {
-                    try await file.clear(preset, preserveModificationDate: self.preserveModificationDate, keepsOriginal: self.keepsOriginals)
+                    try await file.clear(preset, preserveModificationDate: self.preserveModificationDate)
                     report.done.append(file.url)
                 } catch {
                     report.failed.append((file.name, error.localizedDescription))
@@ -280,6 +273,36 @@ final class AppState {
         }
     }
 
+    /// Asks first: after this, the original can only be found in the Trash.
+    func requestRemovingCopies() {
+        let files = selectedFilesWithOriginals
+        guard !files.isEmpty else { return }
+        let alert = NSAlert()
+        alert.messageText = trPlural("Remove %d original copies?", files.count)
+        alert.informativeText = tr("They go to the Trash. After that, Restore Original is no longer available for these files.")
+        alert.addButton(withTitle: tr("Remove"))
+        alert.addButton(withTitle: tr("Cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        removeOriginalCopies(files)
+    }
+
+    @discardableResult
+    func removeOriginalCopies(_ files: [FileItem], trash: @escaping @Sendable (URL) throws -> Void = OriginalCopy.moveToTrash) -> Task<Void, Never> {
+        saves.enqueue {
+            var failed = 0
+            for file in files {
+                do {
+                    try await file.removeOriginalCopy(trash: trash)
+                } catch {
+                    failed += 1
+                    file.error = error.localizedDescription
+                }
+            }
+            let removed = files.count - failed
+            self.showStatus(failed == 0 ? trPlural("Removed %d copies", removed) : tr("Saved %d, failed %d", removed, failed))
+        }
+    }
+
     func requestNames() {
         let files = selectedFiles
         if !files.isEmpty { pendingNames = ToolRequest(files: files) }
@@ -316,7 +339,7 @@ final class AppState {
         var failed = 0
         for file in files {
             do {
-                try await file.save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: onlyWhereEmpty, keepsOriginal: keepsOriginals)
+                try await file.save(preserveModificationDate: preserveModificationDate, onlyWhereEmpty: onlyWhereEmpty)
             } catch {
                 failed += 1
             }

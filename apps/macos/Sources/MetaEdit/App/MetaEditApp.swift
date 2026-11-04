@@ -36,6 +36,8 @@ struct MetaEditApp: App {
                     .disabled(!state.canClearSelected)
                 Button(tr("Restore Original…")) { state.requestRestore() }
                     .disabled(!state.canRestoreSelected)
+                Button(tr("Remove Original Copies…")) { state.requestRemovingCopies() }
+                    .disabled(!state.canRestoreSelected)
                 Divider()
                 Button(tr("Names and Tags…")) { state.requestNames() }
                     .disabled(state.selection.isEmpty)

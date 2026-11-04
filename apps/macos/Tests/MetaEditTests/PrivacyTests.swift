@@ -1130,7 +1130,7 @@ final class PrivacyTests {
         #expect(kept.values[FileField.modified.key] == .date(date))
     }
 
-    @Test func changesOutsideTheContentMakeNoCopy() async throws {
+    @Test func fillingAttributesAndRenamingMakeNoCopy() async throws {
         let url = try copy("sample.jpg", as: "outside.jpg")
         let item = load(url)
         item.stage(.list(["Red"]), for: FileField.tags.key)
@@ -1141,6 +1141,22 @@ final class PrivacyTests {
         #expect(item.name == "renamed.jpg")
         let names = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         #expect(!names.contains { $0.contains("-original") }, "\(names)")
+    }
+
+    @Test func changingExistingAttributesKeepsThemInACopy() async throws {
+        let url = try copy("sample.txt", as: "attrs.txt")
+        let item = load(url)
+        item.stage(.list(["https://secret.example"]), for: FileField.whereFrom.key)
+        item.stage(.list(["Red"]), for: FileField.tags.key)
+        try await save(item)
+        #expect(!exists(originalCopy(of: url)))
+        item.stageClearAll()
+        try await save(item)
+        #expect(item.values[FileField.whereFrom.key] == nil)
+        #expect(item.hasOriginalCopy)
+        try await item.restoreOriginal(trash: testTrash)
+        #expect(item.values[FileField.whereFrom.key] == .list(["https://secret.example"]))
+        #expect(item.values[FileField.tags.key] == .list(["Red"]))
     }
 
     @Test func aCopyFollowsItsFileWhenRenamed() async throws {
@@ -1276,23 +1292,138 @@ final class PrivacyTests {
         #expect(!state.canRestoreSelected)
     }
 
-    @Test func anExistingCopyIsNeverOverwritten() async throws {
+    /// The bug this guards against: restoring somebody else's file over this one.
+    @Test func aFileThatOnlyHasTheNameIsNeverUsed() async throws {
         let url = try copy("sample.jpg", as: "taken.jpg")
-        let other = Data("someone else's file".utf8)
-        try other.write(to: originalCopy(of: url))
+        let first = try Data(contentsOf: url)
+        let foreign = Data("someone else's file".utf8)
+        try foreign.write(to: originalCopy(of: url))
+        let item = load(url)
+        #expect(!item.hasOriginalCopy)
+        item.stage(.text("Title"), for: .general(.title))
+        try await save(item)
+        #expect(try Data(contentsOf: originalCopy(of: url)) == foreign)
+        let own = tempDir.appendingPathComponent("taken-original 2.jpg")
+        #expect(try Data(contentsOf: own) == first)
+        #expect(item.hasOriginalCopy)
+        try await item.restoreOriginal(trash: testTrash)
+        #expect(try Data(contentsOf: url) == first)
+        #expect(try Data(contentsOf: originalCopy(of: url)) == foreign)
+        #expect(!exists(own))
+    }
+
+    @Test func aRestoredFileIsNotTakenForACopy() async throws {
+        let url = try copy("sample.jpg", as: "unmarked.jpg")
         let item = load(url)
         item.stage(.text("Title"), for: .general(.title))
         try await save(item)
-        #expect(try Data(contentsOf: originalCopy(of: url)) == other)
-        #expect(load(url).values[.general(.title)] == .text("Title"))
+        #expect(OriginalCopy.isOriginalCopy(originalCopy(of: url)))
+        try await item.restoreOriginal(trash: testTrash)
+        #expect(!OriginalCopy.isOriginalCopy(url))
     }
 
-    @Test func turningItOffMakesNoCopy() async throws {
+    @Test func cleanCopiesAreNotBackedUp() async throws {
         let url = try copy("sample.jpg", as: "off.jpg")
         let item = load(url)
         item.stage(.text("Title"), for: .general(.title))
         try await item.save(preserveModificationDate: true, onlyWhereEmpty: [], keepsOriginal: false)
         #expect(!exists(originalCopy(of: url)))
+    }
+
+    @Test func removingCopiesSendsOnlyTheAppsCopiesToTheTrash() async throws {
+        let edited = load(try copy("sample.jpg", as: "tidy.jpg"))
+        edited.stage(.text("Title"), for: .general(.title))
+        try await save(edited)
+        let foreign = load(try copy("sample.png", as: "other.png"))
+        let theirs = Data("not ours".utf8)
+        try theirs.write(to: originalCopy(of: foreign.url))
+        let state = AppState()
+        state.files = [edited, foreign]
+        state.selection = [edited.id, foreign.id]
+        #expect(state.selectedFilesWithOriginals.map(\.name) == ["tidy.jpg"])
+        await state.removeOriginalCopies(state.selectedFilesWithOriginals, trash: testTrash).value
+        #expect(!exists(originalCopy(of: edited.url)))
+        #expect(exists(tempDir.appendingPathComponent("trash/tidy-original.jpg")))
+        #expect(!edited.hasOriginalCopy)
+        #expect(try Data(contentsOf: originalCopy(of: foreign.url)) == theirs)
+    }
+
+    // MARK: A write that goes wrong
+
+    /// Damages the file the way a bug or a crash could, in place.
+    fileprivate struct DamagingProvider: MetadataProvider {
+        enum Damage: Sendable { case truncateAndSucceed, garbleAndSucceed, truncateAndFail }
+        let id = ProviderID.imageIO
+        let damage: Damage
+        func supports(_ url: URL) -> Bool { true }
+        func read(url: URL) throws -> ProviderData { ProviderData() }
+        func write(url: URL, changes: [FieldKey: FieldValue?]) throws -> URL {
+            var bytes = try Data(contentsOf: url)
+            switch damage {
+            case .truncateAndSucceed, .truncateAndFail:
+                bytes = bytes.prefix(bytes.count / 3)
+            case .garbleAndSucceed:
+                // The tail of the file: past the headers, so it still opens, with wrong pixels.
+                for index in (bytes.count * 3 / 4)..<(bytes.count - 2) { bytes[index] = UInt8(truncatingIfNeeded: index &* 31) }
+            }
+            try bytes.write(to: url)
+            if damage == .truncateAndFail { throw MetadataError("write failed") }
+            return url
+        }
+    }
+
+    private func itemThatDamages(_ url: URL, _ damage: DamagingProvider.Damage) -> FileItem {
+        var snapshot = FileItem.read(url)
+        snapshot.providers = [DamagingProvider(damage: damage)] + snapshot.providers.filter { $0.id == .file }
+        let item = FileItem(url: url)
+        item.apply(snapshot)
+        return item
+    }
+
+    @Test(arguments: [DamagingProvider.Damage.truncateAndSucceed, .garbleAndSucceed, .truncateAndFail])
+    fileprivate func aDamagedFileIsPutBackAutomatically(damage: DamagingProvider.Damage) async throws {
+        let url = try copy("rich.jpg", as: "damage-\(UUID().uuidString.prefix(4)).jpg")
+        let before = try Data(contentsOf: url)
+        let date = Date(timeIntervalSince1970: 1_500_000_000)
+        try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+        let item = itemThatDamages(url, damage)
+        item.stage(.text("Title"), for: .general(.title))
+        await #expect(throws: (any Error).self) { try await self.save(item) }
+        #expect(try Data(contentsOf: url) == before, "\(damage)")
+        #expect(item.error != nil)
+        #expect(item.isDirty)
+        #expect(load(url).values[FileField.modified.key] == .date(date))
+        // Nothing to restore from: the file never changed. And no hidden leftovers.
+        #expect(!exists(originalCopy(of: url)))
+        let names = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        #expect(!names.contains { $0.contains("metaedit-safety") }, "\(names)")
+    }
+
+    @Test func aDamagedSongIsPutBackAutomatically() async throws {
+        let url = try copy("sample.flac", as: "damaged.flac")
+        let before = try Data(contentsOf: url)
+        var snapshot = FileItem.read(url)
+        snapshot.providers = [DamagingProvider(damage: .truncateAndSucceed)] + snapshot.providers.filter { $0.id == .file }
+        snapshot.owners[GeneralField.title.key] = .imageIO
+        let item = FileItem(url: url)
+        item.apply(snapshot)
+        item.stage(.text("Title"), for: .general(.title))
+        await #expect(throws: (any Error).self) { try await self.save(item) }
+        #expect(try Data(contentsOf: url) == before)
+    }
+
+    @Test func aLaterDamagedSaveLeavesTheFirstCopyAndTheLastGoodVersion() async throws {
+        let url = try copy("rich.jpg", as: "second.jpg")
+        let first = try Data(contentsOf: url)
+        let good = load(url)
+        good.stage(.text("Good"), for: .general(.title))
+        try await save(good)
+        let lastGood = try Data(contentsOf: url)
+        let item = itemThatDamages(url, .truncateAndSucceed)
+        item.stage(.text("Bad"), for: .general(.title))
+        await #expect(throws: (any Error).self) { try await self.save(item) }
+        #expect(try Data(contentsOf: url) == lastGood)
+        #expect(try Data(contentsOf: originalCopy(of: url)) == first)
     }
 
     @Test func aFolderThatForbidsTheCopyLeavesTheFileAlone() async throws {
@@ -1341,17 +1472,22 @@ final class PrivacyTests {
         #expect(!leaks(in: try #require(try exifTags(originalCopy(of: url)))).isEmpty)
     }
 
-    @Test func addingAFolderSkipsOriginalCopies() async throws {
+    @Test func addingAFolderSkipsOnlyTheAppsCopies() async throws {
         let folder = tempDir.appendingPathComponent("album")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["song.mp3", "song-original.mp3"] {
-            try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent("sample.mp3"), to: folder.appendingPathComponent(name))
+        let song = folder.appendingPathComponent("song.mp3")
+        let lookalike = folder.appendingPathComponent("live-original.mp3")
+        for url in [song, lookalike] {
+            try FileManager.default.copyItem(at: ProviderTests.fixtures.appendingPathComponent("sample.mp3"), to: url)
         }
+        let item = load(song)
+        item.stage(.text("Title"), for: .general(.title))
+        try await save(item)
         let state = AppState()
         await state.addURLs([folder]).value
-        #expect(state.files.map(\.name) == ["song.mp3"])
-        await state.addURLs([folder.appendingPathComponent("song-original.mp3")]).value
-        #expect(state.files.count == 2)
+        #expect(state.files.map(\.name).sorted() == ["live-original.mp3", "song.mp3"])
+        await state.addURLs([originalCopy(of: song)]).value
+        #expect(state.files.count == 3)
     }
 
     // MARK: Previews

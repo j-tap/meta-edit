@@ -364,8 +364,9 @@ final class ProviderTests {
         #expect(!names.contains("sample.txt"))
     }
 
-    @Test func failedSaveRereadsTheFile() async throws {
+    @Test func aFailedSaveLeavesTheFileAsItWas() async throws {
         let url = try copy("sample.mp3")
+        let before = try Data(contentsOf: url)
         _ = try copy("sample.txt")
         let item = load(url)
         let title = FieldKey.general(.title)
@@ -374,9 +375,10 @@ final class ProviderTests {
         await #expect(throws: MetadataError.self) {
             try await item.save(preserveModificationDate: true, onlyWhereEmpty: [])
         }
-        // TagLib wrote the title before the rename failed: it is on disk now and no longer staged.
-        #expect(item.values[title] == .text("Written"))
-        #expect(item.staged[title] == nil)
+        // TagLib wrote the title before the rename failed; the whole save was undone, and the changes wait to be retried.
+        #expect(try Data(contentsOf: url) == before)
+        #expect(item.values[title] != .text("Written"))
+        #expect(item.staged[title] == .some(.text("Written")))
         #expect(item.staged[FileField.name.key] == .some(.text("sample.txt")))
         #expect(item.error != nil)
     }

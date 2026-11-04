@@ -46,7 +46,8 @@ than one file is selected.
 - Writes run one file at a time with a progress indicator; the list stays browsable.
 - Saves queue up: a second save starts when the first is done. Adding files is queued the same way, so overlapping adds never add a file twice.
 - Each file is re-read after writing. Success clears its staged changes (edits made while the write ran stay staged);
-  failure keeps the changes the file does not hold yet and shows the error next to the file,
+  failure puts the file back as it was before this save (see "Keeping the original" in `metadata-schema.md`), keeps its
+  changes staged and shows the error next to the file,
   with Retry and Show details. Other files continue.
 - Saving never renames files except through the `name` field, which is single-file only.
 
