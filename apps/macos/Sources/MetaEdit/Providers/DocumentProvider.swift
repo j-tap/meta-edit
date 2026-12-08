@@ -28,7 +28,11 @@ struct DocumentProvider: MetadataProvider {
         }
         var data = ProviderData()
         for field in DocumentField.allCases {
-            data.add(field.spec(writable: canWrite && field.isEditable), found[field].map(FieldValue.text))
+            // Only PDF has a producer. Office and OpenDocument files keep nothing like it, so they get no such field,
+            // and a producer set for several files at once only goes to the PDFs.
+            if field == .producer, !isPDF(url) { continue }
+            let isEditable = field.isEditable || field == .producer
+            data.add(field.spec(writable: canWrite && isEditable), found[field].map(FieldValue.text))
         }
         if canWrite { data.add(.embeddedMetadata, .text(FieldSpec.presentValue)) }
         return data

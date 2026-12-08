@@ -164,7 +164,7 @@ MKV is read-only until a Matroska writer is available on the platform (mkvproped
 | subject | text | Subject | dc:description | dc:subject | dc:description |
 | keywords | list | Keywords | pdf:Keywords; dc:subject | cp:keywords | dc:subject |
 | creatorTool | text | Creator | xmp:CreatorTool | Application (app.xml); OpenDocument meta:generator | |
-| producer | text, read-only | Producer | pdf:Producer | | |
+| producer | text, PDF only | Producer | pdf:Producer | | |
 | created | date | CreationDate | xmp:CreateDate | dcterms:created | |
 | modified | date | ModDate | xmp:ModifyDate | dcterms:modified | dcterms:modified |
 | language | text | | dc:language | dc:language | dc:language |
@@ -172,7 +172,7 @@ MKV is read-only until a Matroska writer is available on the platform (mkvproped
 | identifier | text | | | | dc:identifier |
 
 Implemented for PDF, Word, Excel, PowerPoint and OpenDocument: title, author, subject, keywords and creatorTool
-(the application) are writable, the rest is read only. Markdown front matter (title, date, tags) is a candidate for a later provider.
+(the application) are writable, and producer in PDF; the rest is read only. Markdown front matter (title, date, tags) is a candidate for a later provider.
 
 ## File group (every file)
 

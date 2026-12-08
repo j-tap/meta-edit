@@ -704,6 +704,7 @@ final class PrivacyTests {
         #expect(word.values[DocumentField.company.key] == .text("Secret Company"))
         #expect(word.canClearEmbeddedMetadata)
         #expect(word.spec(for: DocumentField.company.key)?.writable == false)
+        #expect(!word.supports(DocumentField.producer.key))
         let writer = load(try odt())
         #expect(writer.values[DocumentField.author.key] == .text("Private Person"))
         #expect(writer.values[DocumentField.creatorTool.key] == .text("LibreOffice"))
@@ -751,6 +752,18 @@ final class PrivacyTests {
         }
     }
 
+    @Test func aProducerSetForPDFAndWordTogetherOnlyGoesToThePDF() throws {
+        let pdf = load(try copy("sample.pdf", as: "mixed.pdf"))
+        let word = load(try docx())
+        #expect(!word.supports(DocumentField.producer.key))
+        let row = SelectionFields.compute([word, pdf]).flatMap(\.fields).first { $0.spec.key == DocumentField.producer.key }
+        #expect(row?.spec.writable == true)
+        #expect(row?.supportCount == 1)
+        AppState().stage(.text("Producer"), for: DocumentField.producer.key, in: [word, pdf])
+        #expect(pdf.staged[DocumentField.producer.key] != nil)
+        #expect(word.staged.isEmpty)
+    }
+
     @Test func theApplicationIsAddedToAnOfficeFileWithoutAppProperties() async throws {
         let url = try docx()
         let folder = tempDir.appendingPathComponent("strip-\(UUID().uuidString)")
@@ -796,7 +809,10 @@ final class PrivacyTests {
         let item = load(url)
         item.stage(.text("Новый автор"), for: DocumentField.author.key)
         item.stage(.text("Новая программа"), for: DocumentField.creatorTool.key)
+        #expect(item.spec(for: DocumentField.producer.key)?.writable == true)
+        item.stage(.text("Новый создатель"), for: DocumentField.producer.key)
         try await save(item)
+        #expect(load(url).values[DocumentField.producer.key] == .text("Новый создатель"))
         #expect(load(url).values[DocumentField.author.key] == .text("Новый автор"))
         #expect(load(url).values[DocumentField.creatorTool.key] == .text("Новая программа"))
     }

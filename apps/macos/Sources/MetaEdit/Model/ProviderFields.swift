@@ -42,8 +42,8 @@ enum FileField: CaseIterable, FieldDefinition {
     }
 }
 
-/// Properties of documents. Title, author, subject, keywords and application can be edited; the rest only removed
-/// with everything else.
+/// Properties of documents. Title, author, subject, keywords and application can be edited, and the producer of a
+/// PDF; the rest only removed with everything else.
 enum DocumentField: CaseIterable, FieldDefinition {
     case title, author, subject, keywords
     case lastModifiedBy, company, creatorTool, producer, created, modified
