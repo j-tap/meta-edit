@@ -152,6 +152,12 @@ The General `description` of an MP4 video is the `desc` atom (TagLib calls it PO
 | creationDate | date | | com.apple.quicktime.creationdate |
 | cameraMake | text | | com.apple.quicktime.make |
 | cameraModel | text | | com.apple.quicktime.model |
+| software | text (planned) | ©too (ENCODING in All tags) | udta ©swr; com.apple.quicktime.software |
+
+Planned: show and edit the application that wrote a video. MOV keeps it in `udta ©swr`, which TagLib does not
+read; Matroska keeps it in `Segment/Info/WritingApp` and `MuxingApp`, outside the tags. A longer value grows the box
+or element, so a MOV needs its chunk offsets (`stco`/`co64`) moved and a Matroska file its `SeekHead` and `Cues`
+positions; until a writer does that, test it on real files from several cameras and tools before turning it on.
 
 MKV is read-only until a Matroska writer is available on the platform (mkvpropedit when installed).
 
