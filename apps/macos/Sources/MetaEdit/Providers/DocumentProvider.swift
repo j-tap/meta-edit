@@ -93,6 +93,17 @@ struct DocumentProvider: MetadataProvider {
         }
         document.documentAttributes = attributes
         guard document.write(to: temporary), let written = PDFDocument(url: temporary), written.pageCount == pageCount else { throw failure }
+        if !clears, let producer = edits[.producer] {
+            // PDFKit on macOS 26 replaces the producer with its own when it writes, so the producer is set again by
+            // an incremental update: a new information dictionary appended after the file PDFKit wrote.
+            var values = written.documentAttributes ?? [:]
+            values[PDFDocumentAttribute.producerAttribute] = producer ?? nil
+            var bytes = try Data(contentsOf: temporary)
+            guard Self.appendInformation(values, to: &bytes) else { throw failure }
+            try bytes.write(to: temporary)
+            guard let updated = PDFDocument(url: temporary), updated.pageCount == pageCount,
+                  Self.pdfValues(updated)[.producer] == producer.flatMap({ $0.isEmpty ? nil : $0 }) else { throw failure }
+        }
         if clears {
             let left = Self.pdfValues(written)
             let isClean = [DocumentField.title, .author, .subject, .keywords, .creatorTool].allSatisfy { left[$0] == nil }
@@ -104,6 +115,47 @@ struct DocumentProvider: MetadataProvider {
             try bytes.write(to: temporary)
             guard PDFDocument(url: temporary)?.pageCount == pageCount else { throw failure }
         }
+    }
+
+    /// Appends an incremental update that replaces the information dictionary, as PDF 1.7 section 7.5.6 describes:
+    /// one new object, a cross-reference section for it and a trailer that points back to the previous one.
+    /// Returns false for a file whose trailer it cannot read; then nothing is appended.
+    private static func appendInformation(_ values: [AnyHashable: Any], to data: inout Data) -> Bool {
+        let text = String(decoding: data.suffix(4096), as: UTF8.self)
+        func last(_ pattern: String) -> Substring? {
+            guard let regex = try? Regex(pattern) else { return nil }
+            return text.matches(of: regex).last?.output[1].substring
+        }
+        guard let previous = last(#"startxref\s+(\d+)"#), let size = last(#"/Size\s+(\d+)"#).flatMap({ Int($0) }),
+              let root = last(#"/Root\s+(\d+\s+\d+\s+R)"#) else { return false }
+        let id = last(#"(/ID\s*\[[^\]]*\])"#).map { " \($0)" } ?? ""
+        var entries = ""
+        for (key, value) in values {
+            guard let key = (key as? PDFDocumentAttribute)?.rawValue ?? key as? String else { continue }
+            if let date = value as? Date {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(identifier: "UTC")
+                formatter.dateFormat = "yyyyMMddHHmmss"
+                entries += " /\(key) (D:\(formatter.string(from: date))Z)"
+            } else {
+                let string = (value as? [String])?.joined(separator: ", ") ?? (value as? String)
+                guard let string, !string.isEmpty else { continue }
+                // UTF-16 with a byte order mark, written as hex, holds any text without escaping.
+                let hex = ([0xFE, 0xFF] + Array(string.utf16).flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
+                    .map { String(format: "%02X", $0) }.joined()
+                entries += " /\(key) <\(hex)>"
+            }
+        }
+        if data.last != 0x0A { data.append(0x0A) }
+        let objectOffset = data.count
+        data.append(Data("\(size) 0 obj\n<<\(entries) >>\nendobj\n".utf8))
+        let xrefOffset = data.count
+        let update = "xref\n\(size) 1\n\(String(format: "%010d", objectOffset)) 00000 n \n"
+            + "trailer\n<< /Size \(size + 1) /Root \(root) /Info \(size) 0 R /Prev \(previous)\(id) >>\n"
+            + "startxref\n\(xrefOffset)\n%%EOF\n"
+        data.append(Data(update.utf8))
+        return true
     }
 
     /// Overwrites XMP streams with spaces. PDFKit keeps them when it writes a document. A stream may hold any bytes,

@@ -815,6 +815,17 @@ final class PrivacyTests {
         #expect(load(url).values[DocumentField.producer.key] == .text("Новый создатель"))
         #expect(load(url).values[DocumentField.author.key] == .text("Новый автор"))
         #expect(load(url).values[DocumentField.creatorTool.key] == .text("Новая программа"))
+        // Another reader sees the same values, so the appended update is a valid PDF.
+        if let tags = try exifTags(url) {
+            #expect(tags.contains { $0.hasSuffix("Producer                        : Новый создатель") }, "\(tags)")
+            #expect(tags.contains { $0.hasSuffix("Author                          : Новый автор") }, "\(tags)")
+        }
+        let removing = load(url)
+        removing.stage(nil, for: DocumentField.producer.key)
+        try await save(removing)
+        #expect(load(url).values[DocumentField.producer.key] == nil)
+        #expect(load(url).values[DocumentField.author.key] == .text("Новый автор"))
+        #expect(PDFDocument(url: url)?.pageCount == PDFDocument(url: ProviderTests.fixtures.appendingPathComponent("sample.pdf"))?.pageCount)
     }
 
     @Test func aDamagedOfficeFileIsLeftAlone() async throws {
