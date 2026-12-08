@@ -233,17 +233,59 @@ struct PackagedProperties {
     /// Sets or removes editable properties in the archive.
     mutating func set(_ edits: [DocumentField: String?]) throws {
         guard !edits.isEmpty else { return }
+        let failure = MetadataError(tr("Could not change the document %@", url.lastPathComponent))
         let tags = isOffice ? Self.officeTags : Self.openDocumentTags
+        var appEdits = edits.filter { edit in isOffice && Self.officeAppTags.contains { $0.0 == edit.key } }
+        // Removing a value from a package without app.xml needs no new part.
+        if appXML.isEmpty, appEdits.values.allSatisfy({ ($0 ?? "").isEmpty }) { appEdits = [:] }
         for (field, value) in edits {
             guard let tag = tags.first(where: { $0.0 == field })?.1 else { continue }
-            xml = xml.replacingOccurrences(of: Self.pattern(tag), with: "", options: .regularExpression)
-            guard let value, !value.isEmpty else { continue }
-            let element = "<\(tag)>\(Self.escape(value))</\(tag)>"
-            let container = isOffice ? "</cp:coreProperties>" : "</office:meta>"
-            guard let end = xml.range(of: container) else { throw MetadataError(tr("Could not change the document %@", url.lastPathComponent)) }
-            xml.insert(contentsOf: element, at: end.lowerBound)
+            guard Self.replace(tag, with: value, in: &xml, container: isOffice ? "</cp:coreProperties>" : "</office:meta>") else { throw failure }
         }
-        try ZipArchive.update(url, replacing: [isOffice ? Self.corePath : Self.metaPath: Data(xml.utf8)], removing: [])
+        var files: [String: Data] = [:]
+        if edits.keys.contains(where: { field in !(isOffice && Self.officeAppTags.contains { $0.0 == field }) }) { files[isOffice ? Self.corePath : Self.metaPath] = Data(xml.utf8) }
+        if !appEdits.isEmpty {
+            let isNew = appXML.isEmpty
+            if isNew { appXML = Self.emptyApp }
+            for (field, value) in appEdits {
+                guard let tag = Self.officeAppTags.first(where: { $0.0 == field })?.1 else { continue }
+                guard Self.replace(tag, with: value, in: &appXML, container: "</Properties>") else { throw failure }
+            }
+            files[Self.appPath] = Data(appXML.utf8)
+            if isNew { try addAppPart(to: &files) }
+        }
+        guard !files.isEmpty else { return }
+        try ZipArchive.update(url, replacing: files, removing: [])
+    }
+
+    /// Removes the element and, for a value that is not empty, puts a new one before the end tag of the container.
+    private static func replace(_ tag: String, with value: String?, in xml: inout String, container: String) -> Bool {
+        xml = xml.replacingOccurrences(of: pattern(tag), with: "", options: .regularExpression)
+        guard let value, !value.isEmpty else { return true }
+        guard let end = xml.range(of: container) else { return false }
+        xml.insert(contentsOf: "<\(tag)>\(escape(value))</\(tag)>", at: end.lowerBound)
+        return true
+    }
+
+    /// A new app.xml is only read by Office when the package lists it among its relationships and content types.
+    private func addAppPart(to files: inout [String: Data]) throws {
+        let failure = MetadataError(tr("Could not change the document %@", url.lastPathComponent))
+        guard let relationships = try ZipArchive.read(Self.relationshipsPath, from: url),
+              let types = try ZipArchive.read(Self.contentTypesPath, from: url) else { throw failure }
+        var relationshipsXML = String(decoding: relationships, as: UTF8.self)
+        var typesXML = String(decoding: types, as: UTF8.self)
+        if !relationshipsXML.contains(Self.appPath) {
+            let relationship = #"<Relationship Id="rIdMetaEditApp" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>"#
+            guard let end = relationshipsXML.range(of: "</Relationships>") else { throw failure }
+            relationshipsXML.insert(contentsOf: relationship, at: end.lowerBound)
+        }
+        if !typesXML.contains("/\(Self.appPath)") {
+            let override = #"<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>"#
+            guard let end = typesXML.range(of: "</Types>") else { throw failure }
+            typesXML.insert(contentsOf: override, at: end.lowerBound)
+        }
+        files[Self.relationshipsPath] = Data(relationshipsXML.utf8)
+        files[Self.contentTypesPath] = Data(typesXML.utf8)
     }
 
     private static func escape(_ text: String) -> String {

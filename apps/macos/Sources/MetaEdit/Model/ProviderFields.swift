@@ -42,7 +42,8 @@ enum FileField: CaseIterable, FieldDefinition {
     }
 }
 
-/// Properties of documents. The first four can be edited; the rest only removed with everything else.
+/// Properties of documents. Title, author, subject, keywords and application can be edited; the rest only removed
+/// with everything else.
 enum DocumentField: CaseIterable, FieldDefinition {
     case title, author, subject, keywords
     case lastModifiedBy, company, creatorTool, producer, created, modified
@@ -50,7 +51,7 @@ enum DocumentField: CaseIterable, FieldDefinition {
     var key: FieldKey { .document(self) }
     var group: FieldGroup { .document }
     var kind: FieldKind { .text }
-    var isEditable: Bool { [.title, .author, .subject, .keywords].contains(self) }
+    var isEditable: Bool { [.title, .author, .subject, .keywords, .creatorTool].contains(self) }
 
     func label(for _: MediaCategory) -> String {
         switch self {

@@ -741,12 +741,32 @@ final class PrivacyTests {
             let item = load(url)
             item.stage(.text("Tom & <Jerry>"), for: DocumentField.author.key)
             item.stage(nil, for: DocumentField.title.key)
+            item.stage(.text("Pages & <Co>"), for: DocumentField.creatorTool.key)
             try await save(item)
             let reread = load(url)
             #expect(reread.values[DocumentField.author.key] == .text("Tom & <Jerry>"), "\(url.lastPathComponent)")
             #expect(reread.values[DocumentField.title.key] == nil)
+            #expect(reread.values[DocumentField.creatorTool.key] == .text("Pages & <Co>"), "\(url.lastPathComponent)")
             #expect(try documentText(url).contains("The document text"))
         }
+    }
+
+    @Test func theApplicationIsAddedToAnOfficeFileWithoutAppProperties() async throws {
+        let url = try docx()
+        let folder = tempDir.appendingPathComponent("strip-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #expect(try run("/usr/bin/zip", ["-q", "-d", url.path, "docProps/app.xml"], in: folder).status == 0)
+        let item = load(url)
+        #expect(item.values[DocumentField.creatorTool.key] == nil)
+        #expect(item.spec(for: DocumentField.creatorTool.key)?.writable == true)
+        item.stage(.text("Pages"), for: DocumentField.creatorTool.key)
+        try await save(item)
+        #expect(load(url).values[DocumentField.creatorTool.key] == .text("Pages"))
+        let relationships = String(decoding: try #require(try ZipArchive.read("_rels/.rels", from: url)), as: UTF8.self)
+        #expect(relationships.contains("docProps/app.xml"))
+        let types = String(decoding: try #require(try ZipArchive.read("[Content_Types].xml", from: url)), as: UTF8.self)
+        #expect(types.contains("/docProps/app.xml"))
+        #expect(try documentText(url).contains("The document text"))
     }
 
     @Test func clearingPDFLeavesPagesAndRemovesProperties() async throws {
@@ -775,8 +795,10 @@ final class PrivacyTests {
         let url = try copy("sample.pdf", as: "edit.pdf")
         let item = load(url)
         item.stage(.text("Новый автор"), for: DocumentField.author.key)
+        item.stage(.text("Новая программа"), for: DocumentField.creatorTool.key)
         try await save(item)
         #expect(load(url).values[DocumentField.author.key] == .text("Новый автор"))
+        #expect(load(url).values[DocumentField.creatorTool.key] == .text("Новая программа"))
     }
 
     @Test func aDamagedOfficeFileIsLeftAlone() async throws {
